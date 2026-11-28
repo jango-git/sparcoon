@@ -153,7 +153,7 @@ export function unlitArtifact(
 }
 
 /** The slots a shadow program carries over from the color program's, as the editor's target does. */
-const SHADOW_CARRIED_SLOTS = ["alphaThreshold", "particleTransform", "vertexTransform"];
+const SHADOW_CARRIED_SLOTS = ["alphaThreshold", "particleTransform", "vertexTransform", "variant"];
 
 /** The shadow program's outputs for color `outputs`: the albedo's alpha, the cutoffs and the
  *  transforms - what the editor's shadow program keeps of a graph. */

@@ -10,8 +10,15 @@ import type { FXInterleavedGLAttribute } from "./FXTransformFeedbackParticle.js"
  */
 
 /**
+ * @internal The vertex attribute of a merged variant geometry: the index of the variant each
+ * vertex belongs to, which the particle material compares with the variant a particle draws.
+ */
+export const FX_VARIANT_ATTRIBUTE = "fxVariant";
+
+/**
  * Borrows `base`'s position/uv/normal and index onto `geometry`, so the geometry-agnostic vertex
- * epilogue transforms real mesh vertices. `base` is caller-owned (a primitive or a custom mesh
+ * epilogue transforms real mesh vertices, and the variant of each vertex of a merged variant
+ * geometry. `base` is caller-owned (a primitive or a custom mesh
  * asset, possibly shared across emitters) - never disposed through `geometry`.
  */
 export function attachBaseGeometry(geometry: InstancedBufferGeometry, base: BufferGeometry): void {
@@ -22,6 +29,9 @@ export function attachBaseGeometry(geometry: InstancedBufferGeometry, base: Buff
   geometry.setAttribute("position", base.getAttribute("position"));
   geometry.setAttribute("uv", base.getAttribute("uv"));
   geometry.setAttribute("normal", base.getAttribute("normal"));
+  if (base.hasAttribute(FX_VARIANT_ATTRIBUTE)) {
+    geometry.setAttribute(FX_VARIANT_ATTRIBUTE, base.getAttribute(FX_VARIANT_ATTRIBUTE));
+  }
 }
 
 /**
@@ -32,6 +42,7 @@ export function detachBaseGeometry(geometry: InstancedBufferGeometry): void {
   geometry.deleteAttribute("position");
   geometry.deleteAttribute("uv");
   geometry.deleteAttribute("normal");
+  geometry.deleteAttribute(FX_VARIANT_ATTRIBUTE);
   geometry.setIndex(null);
 }
 

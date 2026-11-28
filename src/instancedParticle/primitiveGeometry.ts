@@ -6,7 +6,11 @@ import {
   SphereGeometry,
 } from "three";
 
-import type { FXGeometryPrimitive, FXGeometrySource } from "../artifact/FXArtifact.js";
+import type {
+  FXGeometryLease,
+  FXGeometryPrimitive,
+  FXGeometrySource,
+} from "../artifact/FXArtifact.js";
 
 /**
  * @internal Base (non-instanced) mesh a {@link FXInstancedParticle} instances once per particle.
@@ -58,18 +62,31 @@ function buildOctagonGeometry(): BufferGeometry {
 }
 
 /**
- * Resolves an artifact's {@link FXGeometrySource} to a concrete `BufferGeometry`: a
- * built-in primitive is built fresh; a `"custom"` slot is looked up by name in `customGeometries`
+ * The geometry an artifact's {@link FXGeometrySource} draws, as a lease its user releases: a
+ * built-in primitive is built fresh. A `"custom"` slot is looked up by name in `customGeometries`
  * (app-supplied, e.g. from the exported module's `assets` or the editor's own live content
- * library) - falling back to the `"plane"` primitive when the name is unbound, the same graceful
- * degradation an unbound external texture slot gets.
+ * library), falling back to the `"plane"` primitive when the name is unbound, the same graceful
+ * degradation an unbound external texture slot gets. `"variants"` are built by the source's own
+ * `acquire` from the geometries it names.
  */
-export function resolveGeometrySource(
+export function acquireGeometrySource(
   source: FXGeometrySource | undefined,
   customGeometries: Readonly<Record<string, BufferGeometry>>,
-): BufferGeometry {
+): FXGeometryLease {
   if (source === undefined || source.type === "primitive") {
-    return buildPrimitiveGeometry(source?.primitive ?? "plane");
+    return ownedLease(buildPrimitiveGeometry(source?.primitive ?? "plane"));
   }
-  return customGeometries[source.external] ?? buildPrimitiveGeometry("plane");
+  if (source.type === "custom") {
+    const custom = customGeometries[source.external] as BufferGeometry | undefined;
+    return custom === undefined
+      ? ownedLease(buildPrimitiveGeometry("plane"))
+      : { geometry: custom, release: () => undefined };
+  }
+  return source.acquire(
+    source.externals.map((name) => customGeometries[name] as BufferGeometry | undefined),
+  );
+}
+
+function ownedLease(geometry: BufferGeometry): FXGeometryLease {
+  return { geometry, release: () => geometry.dispose() };
 }

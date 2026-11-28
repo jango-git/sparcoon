@@ -9,11 +9,20 @@ on the minor it was built for - after such an update, re-export every effect.
 
 ### Added
 
+- An emitter draws several meshes, each particle one of them, in one draw call. A particle takes a
+  mesh by the weights set in the editor, or the one its graph computes. An effect asks for every
+  mesh by its name. See [Mesh variants](README.md#mesh-variants).
 - Particles can sample the surface of a mesh of your scene, a skinned one in the pose three last
   rendered it in, in the world, where three draws it, with the surface's velocity there, so a
   newborn leaves it with its motion. An effect takes the `Mesh` or `SkinnedMesh` among its assets,
   and `FXEmitter.fromArtifacts` takes it in `meshes`. The runtime keeps the previous pose only for
   an effect that reads the velocity. See [Meshes of the scene](README.md#meshes-of-the-scene).
+
+### Fixed
+
+- An emitter frees the primitive its particles are drawn with (and the plane standing in for a
+  missing mesh) when it is destroyed or its render is replaced, and an effect frees the plane
+  standing in for a missing mesh of its meshes. Both were kept before.
 
 ## 0.26.0 - 2026-11-26
 

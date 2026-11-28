@@ -15,6 +15,7 @@ import {
   FX_CORE_POSITION,
   meshPropertyKeyFor,
 } from "../coreLayout.js";
+import { FX_VARIANT_ATTRIBUTE } from "../instancedParticle/FXMeshGeometry.Internal.js";
 import type { GLTypeInfo } from "../instancedParticle/glTypeInfo.js";
 import type { FXPackedAttribute, FXPackedMember } from "./FXAttributePacking.js";
 import { floatGLSLType } from "./FXAttributePacking.js";
@@ -410,7 +411,7 @@ export function surfaceFrame(reads: FXSurfaceReads, threeNormals: boolean): FXSu
 //
 // World to view through `viewMatrix` only, without `modelMatrix`: `fxModelPos` is authored in world
 // space, so the emitter's scene transform must not apply (a graph opts in with fxWorldMatrix).
-function projectFromModelPos(): string {
+function projectFromModelPos(render: FXRenderArtifact, program: FXRenderProgram): string {
   return [
     "vec4 mvPosition = viewMatrix * vec4(fxModelPos, 1.0);",
     "p_cameraDistance = length(mvPosition.xyz);",
@@ -422,10 +423,33 @@ function projectFromModelPos(): string {
     // slots in place in a fixed ring (FXInstancedParticle, FXTransformFeedbackParticle) and draw
     // them, so this is what actually hides them - in the depth (shadow) material too.
     "if (PARTICLE_AGE >= PARTICLE_LIFETIME) { gl_Position = vec4(2.0, 2.0, 2.0, 1.0); }",
+    ...variantCullLines(render, program),
     "#ifdef USE_ALPHAHASH",
     "  vPosition = fxModelPos;",
     "#endif",
   ].join("\n");
+}
+
+/** Whether `render` draws a `"variants"` geometry. */
+function drawsVariants(render: FXRenderArtifact): boolean {
+  return render.geometry?.type === "variants";
+}
+
+/** The declaration of the merged variant geometry's attribute, for a render drawing variants. */
+function variantDeclarations(render: FXRenderArtifact): string[] {
+  return drawsVariants(render) ? [`attribute float ${FX_VARIANT_ATTRIBUTE};`] : [];
+}
+
+/** Hides the vertices of every variant but the one the `variant` output names, as a dead
+ *  particle's. */
+function variantCullLines(render: FXRenderArtifact, program: FXRenderProgram): string[] {
+  if (!drawsVariants(render)) {
+    return [];
+  }
+  const drawn = outputOrDefault(program.outputs, "variant", "0.0");
+  return [
+    `if (abs(${FX_VARIANT_ATTRIBUTE} - (${drawn})) > 0.5) { gl_Position = vec4(2.0, 2.0, 2.0, 1.0); }`,
+  ];
 }
 
 /**
@@ -553,6 +577,7 @@ export function programCacheKey(
     [
       externalSamplingKey(external),
       render.lightingIntrinsics.join(","),
+      ...(drawsVariants(render) ? ["variants"] : []),
       program.vertex.uniformDeclarations.join("|"),
       program.fragment.uniformDeclarations.join("|"),
       graphVaryings(program),
@@ -740,6 +765,7 @@ export function buildUnlitArtifactMaterial(
   const vertexShader = [
     FX_CORE_PARTICLE_DEFINES,
     sourceDeclarations,
+    ...variantDeclarations(render),
     "varying vec2 p_uv;",
     "uniform float u_time;",
     "uniform float u_deltaTime;",
@@ -761,7 +787,7 @@ export function buildUnlitArtifactMaterial(
     program.vertex.body.join("\n"),
     transformPreamble(program.outputs, frame.normalTransform),
     frame.vertex,
-    projectFromModelPos(),
+    projectFromModelPos(render, program),
     "#include <fog_vertex>",
     "}",
   ].join("\n");
@@ -847,6 +873,7 @@ function buildLitArtifactMaterial(
     "#define LAMBERT",
     FX_CORE_PARTICLE_DEFINES,
     sourceDeclarations,
+    ...variantDeclarations(render),
     "varying vec2 p_uv;",
     "uniform float u_time;",
     "uniform float u_deltaTime;",
@@ -870,7 +897,7 @@ function buildLitArtifactMaterial(
     transformPreamble(program.outputs, frame.normalTransform),
     frame.vertex,
     "vec3 transformed = position;",
-    projectFromModelPos(),
+    projectFromModelPos(render, program),
     "vViewPosition = - mvPosition.xyz;",
     "#if defined( USE_ENVMAP ) || defined( DISTANCE ) || defined( USE_SHADOWMAP ) || defined( USE_TRANSMISSION ) || NUM_SPOT_LIGHT_COORDS > 0",
     "  vec4 worldPosition = vec4(particleCenter, 1.0);",
@@ -1225,6 +1252,7 @@ export function buildArtifactDepthMaterial(
   const vertexShader = [
     FX_CORE_PARTICLE_DEFINES,
     sourceDeclarations,
+    ...variantDeclarations(render),
     "varying vec2 p_uv;",
     "uniform float u_time;",
     "uniform float u_deltaTime;",
@@ -1246,7 +1274,7 @@ export function buildArtifactDepthMaterial(
     program.vertex.body.join("\n"),
     transformPreamble(program.outputs, frame.normalTransform),
     frame.vertex,
-    projectFromModelPos(),
+    projectFromModelPos(render, program),
     "vHighPrecisionZW = gl_Position.zw;",
     "}",
   ].join("\n");

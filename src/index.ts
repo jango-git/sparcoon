@@ -8,6 +8,7 @@ export type {
   FXBufferLayout,
   FXEmitterTransform,
   FXFragmentStageSource,
+  FXGeometryLease,
   FXGeometrySource,
   FXInheritLayout,
   FXKernelDrawInputs,
@@ -22,6 +23,7 @@ export type {
   FXSurfaceReads,
   FXUniformInit,
   FXValueSlot,
+  FXVariantGeometryAcquire,
   FXVaryingDecl,
 } from "./artifact/FXArtifact.js";
 export type { FXGeometryPrimitive } from "./artifact/FXArtifact.js";

@@ -42,7 +42,7 @@ screen and press **Load**.
 ## Features
 
 - Effects made of particle emitters and meshes under a shared timeline.
-- Billboard and mesh particles, particle trails and ribbons.
+- Billboard and mesh particles, several meshes in one emitter, particle trails and ribbons.
 - Random points on the surface of a mesh, evenly by area, as a shape of the effect or on a mesh of
   your scene, a skinned one in its current pose.
 - Collisions with planes, boxes, spheres, cones, signed distance fields (SDF) baked from meshes and
@@ -420,6 +420,24 @@ function sdfFromSlices(image: HTMLImageElement, width: number, height: number, d
 - Keep `image.data` after loading. The CPU simulation reads it, and the GPU simulation uploads its
   own copy, filtered linearly.
 - Only the simulation reads the field. Materials do not.
+
+### Mesh variants
+
+An emitter can draw several meshes, each particle one of them, in one draw call. The effect asks for
+each mesh as a `BufferGeometry` under its own name:
+
+```ts
+const assets: MyEffectAssets = {
+  chunkA: chunks.getObjectByName("ChunkA").geometry,
+  chunkB: chunks.getObjectByName("ChunkB").geometry,
+};
+```
+
+- The meshes are merged into one geometry when the emitter is built. A change made to a mesh
+  afterwards does not reach it.
+- Every particle runs the vertices of all the meshes, and those of the meshes it does not draw are
+  dropped before rasterization. A heavy mesh beside a light one makes every particle cost as much
+  as both.
 
 ### Meshes of the scene
 

@@ -1,8 +1,8 @@
 import { type BufferGeometry, type Material, Mesh } from "three";
 
-import type { FXRenderArtifact } from "../artifact/FXArtifact.js";
+import type { FXGeometryLease, FXRenderArtifact } from "../artifact/FXArtifact.js";
 import { FXObjectMotionTracker } from "../emitter/FXObjectMotion.Internal.js";
-import { resolveGeometrySource } from "../instancedParticle/primitiveGeometry.js";
+import { acquireGeometrySource } from "../instancedParticle/primitiveGeometry.js";
 import { FXWorld } from "../world/FXWorld.js";
 import {
   createDrawFrame,
@@ -39,8 +39,7 @@ export class FXMesh extends Mesh {
   private readonly drawFrame: FXDrawFrame = createDrawFrame();
   // This mesh's own seed (see FXDrawInputs.seed), kept for its life.
   private readonly seed = nextObjectSeed();
-  // A built-in primitive is ours to dispose; an app-supplied custom geometry is the caller's.
-  private readonly ownsGeometry: boolean;
+  private readonly geometryLease: FXGeometryLease;
   // The depth material we built for a shadow caster (undefined when not casting), kept so `destroy`
   // can free it without reading the loosely typed inherited `customDepthMaterial`.
   private readonly depthMaterial?: Material;
@@ -48,16 +47,15 @@ export class FXMesh extends Mesh {
   private destroyed = false;
 
   private constructor(
-    geometry: BufferGeometry,
+    geometryLease: FXGeometryLease,
     driver: FXMeshMaterial,
     threeMaterial: Material,
     depthMaterial: Material | undefined,
-    ownsGeometry: boolean,
     world: FXWorld,
   ) {
-    super(geometry, threeMaterial);
+    super(geometryLease.geometry, threeMaterial);
     this.driver = driver;
-    this.ownsGeometry = ownsGeometry;
+    this.geometryLease = geometryLease;
     this.world = world;
     if (depthMaterial !== undefined) {
       this.depthMaterial = depthMaterial;
@@ -74,16 +72,14 @@ export class FXMesh extends Mesh {
     world: FXWorld = FXWorld.getDefault(),
   ): FXMesh {
     const driver = new FXMeshMaterial(render, options.textures);
-    const geometry = resolveGeometrySource(render.geometry, options.geometries ?? {});
-    const ownsGeometry = render.geometry === undefined || render.geometry.type === "primitive";
+    const geometryLease = acquireGeometrySource(render.geometry, options.geometries ?? {});
     const depthMaterial =
       (options.castShadow ?? false) ? driver.buildThreeDepthMaterial() : undefined;
     const mesh = new FXMesh(
-      geometry,
+      geometryLease,
       driver,
       driver.buildThreeMaterial(),
       depthMaterial,
-      ownsGeometry,
       world,
     );
     if (options.receiveShadow ?? false) {
@@ -116,7 +112,7 @@ export class FXMesh extends Mesh {
 
   /**
    * Unsubscribes from its world and disposes GPU resources (the mounted material, its depth
-   * material, and a built-in primitive geometry - never an app-supplied custom one). Idempotent.
+   * material, and a geometry built for it - never an app-supplied custom one). Idempotent.
    */
   public destroy(): void {
     if (this.destroyed) {
@@ -124,9 +120,7 @@ export class FXMesh extends Mesh {
     }
     this.destroyed = true;
     this.world.unregisterObject(this);
-    if (this.ownsGeometry) {
-      this.geometry.dispose();
-    }
+    this.geometryLease.release();
     (this.material as Material).dispose();
     if (this.depthMaterial !== undefined) {
       this.depthMaterial.dispose();

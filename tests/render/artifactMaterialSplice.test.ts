@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import type { FXRenderArtifact } from "../../src/artifact/FXArtifact";
+import { fxAcquireVariantGeometry } from "../../src/helpers/fxVariantGeometry";
 import type { GLTypeInfo } from "../../src/instancedParticle/glTypeInfo";
 import { FXArtifactMaterial } from "../../src/render/FXArtifactMaterial";
 import { layoutOf, unlitArtifact, VEC2_VARYING, VEC3_VARYING } from "../helpers/artifacts";
@@ -65,6 +66,47 @@ describe("unlit ShaderMaterial assembly", () => {
     expect(vertexShader).toContain(
       "if (PARTICLE_AGE >= PARTICLE_LIFETIME) { gl_Position = vec4(2.0, 2.0, 2.0, 1.0); }",
     );
+  });
+
+  describe("variants", () => {
+    const geometry = {
+      type: "variants",
+      externals: ["rock", "chunk"],
+      acquire: fxAcquireVariantGeometry,
+    } as const;
+    const cull = (drawn: string): string =>
+      `if (abs(fxVariant - (${drawn})) > 0.5) { gl_Position = vec4(2.0, 2.0, 2.0, 1.0); }`;
+
+    it("adds nothing to the shaders of another geometry, even with a variant output", () => {
+      const plain = assembledShaders(unlitArtifact(), varyings());
+      const withOutput = assembledShaders(
+        unlitArtifact({ outputs: { albedo: "vec4(1.0)", variant: "1.0" } }),
+        varyings(),
+      );
+      expect(withOutput.vertexShader).toBe(plain.vertexShader);
+    });
+
+    it("hides the vertices of every variant but the one the output names", () => {
+      const { vertexShader } = assembledShaders(
+        unlitArtifact({ geometry, outputs: { albedo: "vec4(1.0)", variant: "p_fx_kind" } }),
+        varyings(),
+      );
+      expect(vertexShader).toContain("attribute float fxVariant;");
+      expect(vertexShader).toContain(cull("p_fx_kind"));
+    });
+
+    it("draws the first variant when the output is unwired", () => {
+      const { vertexShader } = assembledShaders(unlitArtifact({ geometry }), varyings());
+      expect(vertexShader).toContain(cull("0.0"));
+    });
+
+    it("culls in the shadow material too", () => {
+      const material = new FXArtifactMaterial(
+        unlitArtifact({ geometry, outputs: { albedo: "vec4(1.0)", variant: "1.0" } }),
+      ).buildThreeDepthMaterial(layoutOf(varyings())) as unknown as { vertexShader: string };
+      expect(material.vertexShader).toContain("attribute float fxVariant;");
+      expect(material.vertexShader).toContain(cull("1.0"));
+    });
   });
 
   it("declares the graph's varyings in both stages, flat ones flat where the GLSL has it", () => {

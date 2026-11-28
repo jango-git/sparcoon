@@ -8,7 +8,7 @@ import type {
   FXRenderArtifact,
 } from "../artifact/FXArtifact.js";
 import type { FXSlotLayout } from "../instancedParticle/FXParticleSlot.js";
-import { resolveGeometrySource } from "../instancedParticle/primitiveGeometry.js";
+import { acquireGeometrySource } from "../instancedParticle/primitiveGeometry.js";
 import {
   assertValidNonNegativeNumber,
   assertValidNumber,
@@ -92,7 +92,7 @@ export class FXEmitter extends Object3D {
   // in the scene with a truthy `.material` as drawable - `renderer.compile()` would try to build a
   // program for this non-three material on an object with no geometry, and crash.
   // `undefined` while the emitter does not draw its particles.
-  private artifactMaterial: FXArtifactMaterial | undefined;
+  private particleDraw: FXParticleDraw | undefined;
   // The optional strips through the particles; each replaced wholesale by applyStripArtifact.
   private readonly strips: FXEmitterStrips;
   // The last value applyValues set per parameter, for a material swapped in later
@@ -172,7 +172,7 @@ export class FXEmitter extends Object3D {
   /** @internal Use {@link FXEmitter.fromArtifacts}. */
   private constructor(
     driver: FXEmitterDriver,
-    material: FXArtifactMaterial | undefined,
+    draw: FXParticleDraw | undefined,
     options: Partial<FXEmitterOptions>,
     world: FXWorld,
     limits: FXRenderBudget | undefined,
@@ -190,7 +190,7 @@ export class FXEmitter extends Object3D {
       });
     this.events = { birth: channel("birth"), death: channel("death") };
     this.driver = driver;
-    this.artifactMaterial = material;
+    this.particleDraw = draw;
     this.strips = new FXEmitterStrips(this, driver, limits);
 
     // Every check that can throw comes first, before this emitter owns anything of its own (the
@@ -266,7 +266,7 @@ export class FXEmitter extends Object3D {
 
   /** Whether this emitter draws its particles: built or swapped with a render artifact for them. */
   public get drawsParticles(): boolean {
-    return this.artifactMaterial !== undefined;
+    return this.particleDraw !== undefined;
   }
 
   /**
@@ -364,14 +364,19 @@ export class FXEmitter extends Object3D {
         );
       }
     }
-    driver ??= new FXJSEmitterDriver(behavior, draw, capacity, resources);
+    try {
+      driver ??= new FXJSEmitterDriver(behavior, draw, capacity, resources);
+    } catch (error) {
+      releaseParticleDraw(draw);
+      throw error;
+    }
 
     // Everything built so far owns GPU resources: a throw from here on releases them.
     let emitter: FXEmitter;
     try {
       emitter = new FXEmitter(
         driver,
-        draw?.material,
+        draw,
         options,
         world,
         deviceLimits(options.renderer),
@@ -380,6 +385,7 @@ export class FXEmitter extends Object3D {
       );
     } catch (error) {
       driver.destroy();
+      releaseParticleDraw(draw);
       throw error;
     }
     try {
@@ -408,9 +414,9 @@ export class FXEmitter extends Object3D {
   public onWorldTick(deltaTime: number, elapsedTime: number): void {
     this.onRendering(deltaTime);
     // The pose the tick sampled (see worldTransform): the particles' mesh's, and each strip's own.
-    if (this.artifactMaterial !== undefined) {
+    if (this.particleDraw !== undefined) {
       this.advanceMaterial(
-        this.artifactMaterial,
+        this.particleDraw.material,
         deltaTime,
         elapsedTime,
         this.emitterTransform.worldMatrix,
@@ -450,9 +456,9 @@ export class FXEmitter extends Object3D {
     // - not the depth material, which this emitter built and so releases itself.
     this.mesh.customDepthMaterial?.dispose();
     this.mesh.customDepthMaterial = undefined;
-    this.artifactMaterial?.destroy();
     this.strips.destroy();
     this.driver.destroy();
+    releaseParticleDraw(this.particleDraw);
 
     this.removeFromParent();
   }
@@ -713,7 +719,7 @@ export class FXEmitter extends Object3D {
       FXArtifactMaterial | undefined,
       FXApplyValues["particleMaterial"],
     ])[] = [
-      [this.artifactMaterial, values.particleMaterial],
+      [this.particleDraw?.material, values.particleMaterial],
       [this.strips.material("trail"), values.trailMaterial],
       [this.strips.material("ribbon"), values.ribbonMaterial],
     ];
@@ -771,9 +777,14 @@ export class FXEmitter extends Object3D {
     }
     // Throws (leaving this emitter untouched) before anything below mutates it - see this
     // method's own @throws doc.
-    this.driver.applyRenderArtifact(draw);
-    this.artifactMaterial?.destroy();
-    this.artifactMaterial = draw?.material;
+    try {
+      this.driver.applyRenderArtifact(draw);
+    } catch (error) {
+      releaseParticleDraw(draw);
+      throw error;
+    }
+    releaseParticleDraw(this.particleDraw);
+    this.particleDraw = draw;
 
     const previousDepthMaterial = this.mesh.customDepthMaterial;
     this.mesh.castShadow = false;
@@ -817,13 +828,13 @@ export class FXEmitter extends Object3D {
   // for. `frustumCulled` is already false on the mesh, so the shadow pass's frustum check is a
   // no-op just like the color pass.
   private applyShadows(options: Partial<FXEmitterOptions>): void {
-    if (this.artifactMaterial === undefined) {
+    if (this.particleDraw === undefined) {
       return;
     }
     this.mesh.receiveShadow = options.receiveShadow ?? EMITTER_DEFAULT_RECEIVE_SHADOW;
     if (options.castShadow ?? EMITTER_DEFAULT_CAST_SHADOW) {
       this.mesh.castShadow = true;
-      this.mesh.customDepthMaterial = this.artifactMaterial.buildThreeDepthMaterial(
+      this.mesh.customDepthMaterial = this.particleDraw.material.buildThreeDepthMaterial(
         this.driver.layout,
       );
     }
@@ -1174,8 +1185,14 @@ function particleDrawOf(
   }
   return {
     material: new FXArtifactMaterial(render, textures),
-    baseGeometry: resolveGeometrySource(render.geometry, geometries),
+    geometry: acquireGeometrySource(render.geometry, geometries),
   };
+}
+
+/** Destroys `draw`'s material and lets go of its geometry, once nothing draws with them. */
+function releaseParticleDraw(draw: FXParticleDraw | undefined): void {
+  draw?.material.destroy();
+  draw?.geometry.release();
 }
 
 const DEAD_HANDLER = -1;

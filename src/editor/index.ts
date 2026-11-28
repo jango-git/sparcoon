@@ -46,7 +46,7 @@ export type { FXFromMeshArtifactOptions } from "../render/FXMesh.js";
 export { FXMesh } from "../render/FXMesh.js";
 
 // Lower-level pieces FXMesh is built from - kept for tooling that assembles a mesh by hand.
-export { resolveGeometrySource } from "../instancedParticle/primitiveGeometry.js";
+export { acquireGeometrySource } from "../instancedParticle/primitiveGeometry.js";
 export { FX_DRAW_INPUTS, type FXDrawInput } from "../render/FXDrawInputs.js";
 export { FXMeshMaterial } from "../render/FXMeshMaterial.js";
 

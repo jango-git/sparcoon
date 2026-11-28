@@ -11,6 +11,7 @@ import {
 
 import type {
   FXBehaviorArtifact,
+  FXGeometryLease,
   FXRenderArtifact,
   FXRenderArtifactsByGLSLTier,
 } from "../artifact/FXArtifact.js";
@@ -23,7 +24,7 @@ import { assertValidInheritCopies } from "../emitter/FXInheritance.js";
 import { whenProgramsSettle } from "../emitter/FXLinkedProgram.Internal.js";
 import { FXObjectMotionTracker } from "../emitter/FXObjectMotion.Internal.js";
 import { particleSlotLayout } from "../instancedParticle/FXParticleSlot.js";
-import { resolveGeometrySource } from "../instancedParticle/primitiveGeometry.js";
+import { acquireGeometrySource } from "../instancedParticle/primitiveGeometry.js";
 import { warnInDevelopment } from "../miscellaneous/asserts.js";
 import {
   createDrawFrame,
@@ -277,6 +278,8 @@ export abstract class FXEffect extends Group<FXEffectEventMap> {
   private readonly meshRenders: FXRenderArtifact[] = [];
   private readonly meshMaterials: FXMeshMaterial[] = [];
   private readonly meshes: Mesh[] = [];
+  /** Each mesh's geometry, parallel to `meshes`. */
+  private readonly meshGeometries: FXGeometryLease[] = [];
   // World-space velocity/angular-velocity tracker per mesh, parallel to `meshes`.
   private readonly meshMotionTrackers: FXObjectMotionTracker[] = [];
   // Each mesh's own seed (see FXDrawInputs.seed), taken as it is built.
@@ -400,10 +403,8 @@ export abstract class FXEffect extends Group<FXEffectEventMap> {
       const textures = texturesForSlots(meshSpec.externalSlots, assets);
       const render = resolveRenderArtifact(meshSpec.render, isWebGL2);
       const material = new FXMeshMaterial(render, textures);
-      const mesh = new Mesh(
-        resolveGeometrySource(meshSpec.geometry, geometries),
-        material.buildThreeMaterial(),
-      );
+      const geometryLease = acquireGeometrySource(meshSpec.geometry, geometries);
+      const mesh = new Mesh(geometryLease.geometry, material.buildThreeMaterial());
       if (meshSpec.receiveShadow ?? false) {
         mesh.receiveShadow = true;
       }
@@ -415,6 +416,7 @@ export abstract class FXEffect extends Group<FXEffectEventMap> {
       this.add(mesh);
       this.meshIndexByName.set(meshSpec.name, this.meshes.length);
       this.meshes.push(mesh);
+      this.meshGeometries.push(geometryLease);
       this.meshRenders.push(render);
       this.meshMaterials.push(material);
       this.meshMotionTrackers.push(new FXObjectMotionTracker());
@@ -621,16 +623,13 @@ export abstract class FXEffect extends Group<FXEffectEventMap> {
     this.emitters.length = 0;
     for (let i = 0; i < this.meshes.length; i += 1) {
       const mesh = this.meshes[i];
-      // A "custom" geometry is the app's own `assets` object - only a primitive built
-      // by `resolveGeometrySource` is ours to dispose.
-      if (this.specification.meshes[i].geometry.type === "primitive") {
-        mesh.geometry.dispose();
-      }
+      this.meshGeometries[i].release();
       (mesh.material as Material).dispose();
       // Built here for a shadow caster, like the material above.
       mesh.customDepthMaterial?.dispose();
     }
     this.meshes.length = 0;
+    this.meshGeometries.length = 0;
     this.meshMaterials.length = 0;
     this.removeFromParent();
   }

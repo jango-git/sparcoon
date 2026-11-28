@@ -1,4 +1,4 @@
-import type { Texture } from "three";
+import type { BufferGeometry, Texture } from "three";
 
 import type { FXDrawInputs } from "../render/FXDrawInputs.js";
 import type { FXUniformValue } from "../render/FXExternalTexture.js";
@@ -74,14 +74,41 @@ export interface FXValueSlot<T> {
  */
 export type FXGeometryPrimitive = "plane" | "octagon" | "box" | "sphere";
 
+/** A geometry an emitter or mesh draws, and how to let go of it. */
+export interface FXGeometryLease {
+  readonly geometry: BufferGeometry;
+  /**
+   * Disposes a geometry built for this lease, and a shared one once no lease holds it any more. An
+   * app-supplied geometry is the app's, never disposed. Called once, when the geometry is no
+   * longer drawn.
+   */
+  release(): void;
+}
+
 /**
- * The geometry an emitter/mesh instances: a built-in primitive, or an app-supplied `BufferGeometry`
+ * Builds the geometry of a `"variants"` {@link FXGeometrySource} from its meshes in order, an
+ * unbound name as `undefined`: `fxAcquireVariantGeometry` of `sparcoon/helpers`, which an exported
+ * effect imports only when it draws variants.
+ */
+export type FXVariantGeometryAcquire = (
+  sources: readonly (BufferGeometry | undefined)[],
+) => FXGeometryLease;
+
+/**
+ * The geometry an emitter/mesh instances: a built-in primitive, an app-supplied `BufferGeometry`
  * bound by name (a custom mesh baked in the editor's content library) - the same external-slot
- * duality as {@link FXUniformInit}'s `sampler2D` case. Absent `FXRenderArtifact.geometry` => `"plane"`.
+ * duality as {@link FXUniformInit}'s `sampler2D` case - or several app-supplied geometries by
+ * name, of which each particle draws the one its `variant` output names (see
+ * {@link FXRenderProgram.outputs}). Absent `FXRenderArtifact.geometry` => `"plane"`.
  */
 export type FXGeometrySource =
   | { readonly type: "primitive"; readonly primitive: FXGeometryPrimitive }
-  | { readonly type: "custom"; readonly external: string };
+  | { readonly type: "custom"; readonly external: string }
+  | {
+      readonly type: "variants";
+      readonly externals: readonly string[];
+      readonly acquire: FXVariantGeometryAcquire;
+    };
 
 /** A uniform's serialized initial value. */
 export type FXUniformInit =
@@ -187,15 +214,17 @@ export interface FXRenderArtifact {
    * The program drawing the effect. Its outputs: `albedo` (required; already carries the shaded
    * color when lit), the optional fragment-stage compositing slots (`additivity` /
    * `alphaThreshold`, and `intensity`: a multiplier on the color alone, never its alpha, in linear
-   * light), the optional vertex-stage `particleTransform` / `vertexTransform` (mat4), and a
-   * trail's `width`.
+   * light), the optional vertex-stage `particleTransform` / `vertexTransform` (mat4) and
+   * `variant`, and a trail's `width`. `variant` is the index of the mesh of a `"variants"`
+   * geometry a particle draws, a whole number within the list. Unwired, a particle draws the first.
+   * Another geometry ignores it.
    */
   readonly color: FXRenderProgram;
   /**
    * The program drawing the effect into a shadow map: only what decides which fragments cast -
    * the albedo's alpha and the cutoffs - and where they are. Its outputs: `alpha` (required), the
-   * optional `alphaThreshold` / `shadowThreshold` cutoffs and `particleTransform` /
-   * `vertexTransform`. Absent for a trail, which casts no shadow.
+   * optional `alphaThreshold` / `shadowThreshold` cutoffs, `particleTransform` /
+   * `vertexTransform` and `variant`. Absent for a trail, which casts no shadow.
    */
   readonly shadow?: FXRenderProgram;
   readonly uniforms: Record<string, FXUniformInit>;

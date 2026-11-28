@@ -4,6 +4,7 @@ import { BufferGeometry, MeshBasicMaterial } from "three";
 import type {
   FXAttributeDecl,
   FXEmitterTransform,
+  FXGeometryLease,
   FXRenderArtifact,
 } from "../artifact/FXArtifact.js";
 import {
@@ -148,7 +149,8 @@ export interface FXRibbonPointOptions {
 /** What an emitter draws its particles with; `undefined` where it does not draw them. */
 export interface FXParticleDraw {
   readonly material: FXArtifactMaterial;
-  readonly baseGeometry: BufferGeometry;
+  /** The base geometry, released by the emitter once it no longer draws with it. */
+  readonly geometry: FXGeometryLease;
 }
 
 /** What a driver's mesh is built or swapped with for an {@link FXParticleDraw}. */
@@ -190,7 +192,7 @@ export function particleMeshParts(
   return {
     layout,
     material: draw.material.buildThreeMaterial(layout),
-    baseGeometry: draw.baseGeometry,
+    baseGeometry: draw.geometry.geometry,
     visible: true,
   };
 }

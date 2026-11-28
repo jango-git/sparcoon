@@ -1,7 +1,9 @@
-import { type Material, Texture } from "three";
+import { BoxGeometry, type Material, SphereGeometry, Texture } from "three";
 import { describe, expect, it } from "vitest";
 
 import { FXEmitter } from "../../src/emitter/FXEmitter";
+import { fxAcquireVariantGeometry } from "../../src/helpers/fxVariantGeometry";
+import { acquireGeometrySource } from "../../src/instancedParticle/primitiveGeometry";
 import { behaviorArtifact, unlitArtifact } from "../helpers/artifacts";
 import { emitterUniform, landBirths, particlesOf } from "../helpers/internals";
 import { fieldComponents, fieldOf } from "../helpers/slots";
@@ -41,6 +43,35 @@ describe("FXEmitter.applyRenderArtifact", () => {
       // A box's base geometry has more vertices than the default plane - proves the swap landed.
       expect(mesh.geometry.getAttribute("position")).not.toBe(previousGeometry);
       expect(mesh.geometry.getAttribute("position").count).toBeGreaterThan(previousGeometry.count);
+    } finally {
+      emitter.destroy();
+    }
+  });
+
+  it("draws merged variants and lets go of them once another geometry replaces them", () => {
+    const geometries = { rock: new BoxGeometry(), shard: new SphereGeometry(0.5, 4, 2) };
+    const variants = {
+      type: "variants",
+      externals: ["rock", "shard"],
+      acquire: fxAcquireVariantGeometry,
+    } as const;
+    const emitter = FXEmitter.fromArtifacts(behaviorArtifact({ lifetime: 5 }), {
+      particles: unlitArtifact({ geometry: variants }),
+      geometries,
+    });
+    try {
+      const mesh = particlesOf(emitter);
+      const drawn = mesh.geometry.getAttribute("fxVariant");
+      expect(drawn.count).toBe(
+        geometries.rock.getAttribute("position").count +
+          geometries.shard.getAttribute("position").count,
+      );
+
+      emitter.applyRenderArtifact(unlitArtifact());
+      expect(mesh.geometry.hasAttribute("fxVariant")).toBe(false);
+      const again = acquireGeometrySource(variants, geometries);
+      expect(again.geometry.getAttribute("fxVariant")).not.toBe(drawn);
+      again.release();
     } finally {
       emitter.destroy();
     }
