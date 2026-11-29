@@ -9,6 +9,8 @@ import type { WebGLRenderer, WebGLRenderTarget } from "three";
 /** One recorded GL (or renderer) call. */
 export interface MockGLCall {
   readonly name: string;
+  /** The name of the uniform a `uniform*` call sets, when its location was looked up. */
+  readonly uniform?: string;
   readonly args: readonly unknown[];
 }
 
@@ -209,6 +211,7 @@ export function mockWebGL(options: MockGLOptions = {}): MockGL {
   const record = (name: string, args: readonly unknown[]): void => {
     calls.push({
       name,
+      ...(name.startsWith("uniform") ? { uniform: uniformNames.get(args[0]) } : {}),
       args: name.startsWith("uniform")
         ? args.map((arg) =>
             Array.isArray(arg) || arg instanceof Float32Array ? Array.from(arg) : arg,

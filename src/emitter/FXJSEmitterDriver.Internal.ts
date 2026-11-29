@@ -1,5 +1,3 @@
-import type { Vector3 } from "three";
-
 import type { FXBehaviorArtifact, FXEmitterTransform } from "../artifact/FXArtifact.js";
 import {
   FX_AGE,
@@ -32,6 +30,7 @@ import type {
 import { attributeViews, particleMeshParts } from "./FXEmitterDriver.Internal.js";
 import type { FXKernelResources } from "./FXKernelResources.Internal.js";
 import type { FXLinkedProgram } from "./FXLinkedProgram.Internal.js";
+import type { FXSortEye } from "./FXSimulationFrame.Internal.js";
 import { FXSimulationHolder } from "./FXSimulationHolder.js";
 
 /**
@@ -222,11 +221,11 @@ export class FXJSEmitterDriver implements FXEmitterDriver {
     // themselves in spawn().
   }
 
-  public prepareDraw(cameraWorldPosition: Vector3 | undefined): void {
-    if (cameraWorldPosition === undefined || this.mesh.instanceCount === 0) {
+  public prepareDraw(eye: FXSortEye | undefined): void {
+    if (eye === undefined || this.mesh.instanceCount === 0) {
       return;
     }
-    this.mesh.sortByDistance(cameraWorldPosition);
+    this.mesh.sortByDistance(eye);
   }
 
   public applyBindingValues(values: Readonly<Record<string, number | Float32Array>>): void {

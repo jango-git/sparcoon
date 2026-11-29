@@ -70,7 +70,7 @@ export interface FXEmitterOptions {
 }
 
 /** How an emitter built with {@link FXEmitterOptions.sort} sorts, back to front from its camera
- *  by world-space distance; the fraction can be changed. */
+ *  by distance; the fraction can be changed. */
 export interface FXEmitterSort {
   /** Fraction of frames sorting runs on (`1` = every frame, `0.1` = about every 10th), clamped to
    *  [0, 1]. Between two sorts the particles keep the last one's order. */
@@ -89,9 +89,9 @@ export interface FXEmitterSortOptions {
  * it would from the emitter's own pose. Values are copied at the call.
  */
 export interface FXSpawnOrigin {
-  /** `[x, y, z]`, in the same numbers as particle positions. */
+  /** `[x, y, z]` in world space. */
   readonly position: readonly number[];
-  /** `[x, y, z]` per second. default `[0, 0, 0]` */
+  /** `[x, y, z]` per second, in world space. default `[0, 0, 0]` */
   readonly velocity?: readonly number[];
   /**
    * What the births take from the particle they come from - as many floats as the emitter's
@@ -179,17 +179,19 @@ export function asParticleEventKind(value: unknown): FXParticleEventKind | undef
  * keep.
  */
 export interface FXParticleEvent {
-  /** `[x, y, z]`: at a birth, where its spawn placed it; at a death, after its last update. */
+  /** `[x, y, z]` in world space: at a birth, where its spawn placed it; at a death, after its
+   *  last update. */
   readonly position: readonly number[];
   /**
-   * `[x, y, z]` per second: at a birth, the velocity of the pose it was born from (the emitter's
-   * motion, or a spawn origin's velocity); at a death, how far it moved over its last tick.
+   * `[x, y, z]` per second, in world space: at a birth, the velocity of the pose it was born from
+   * (the emitter's motion, or a spawn origin's velocity); at a death, how far it moved over its
+   * last tick - relative to the emitter, for an emitter that simulates in its own space.
    */
   readonly velocity: readonly number[];
   /**
    * Its whole slot at that moment: every field its behavior declares, back to back in the order of
-   * the behavior's `buffers` ({@link FXEmitter.particleSlot}). At a birth only its id, its age and
-   * what its spawn wrote are set; every other field is 0.
+   * the behavior's `buffers` ({@link FXEmitter.particleSlot}), in the emitter's simulation space.
+   * At a birth only its id, its age and what its spawn wrote are set; every other field is 0.
    */
   readonly slot: Float32Array;
 }

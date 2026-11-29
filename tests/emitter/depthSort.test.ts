@@ -171,7 +171,7 @@ describe("FXEmitter sort setup", () => {
       landBirths(sorted);
       const sort = vi.spyOn(particlesOf(sorted), "sortByDistance");
       renderFrame(sorted, 0);
-      expect(sort.mock.calls[0][0].z).toBe(7);
+      expect(sort.mock.calls[0][0].position.z).toBe(7);
     } finally {
       unsorted.destroy();
       sorted.destroy();

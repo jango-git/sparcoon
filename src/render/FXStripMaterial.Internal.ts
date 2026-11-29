@@ -30,6 +30,7 @@ import { floatGLSLType } from "./FXAttributePacking.js";
 import { cameraDepthFunctions } from "./FXCameraDepth.Internal.js";
 import { externalSamplingFunctions } from "./FXExternalTexture.Internal.js";
 import { isLitArtifact } from "./FXLightingIntrinsics.Internal.js";
+import { simulationSpaceGLSL } from "./FXSimulationSpaceGLSL.Internal.js";
 
 // Trail material path: one ribbon segment per (history frame, particle slot) instance, compiled
 // against the editor's trail render target. It shares the particle path's attribute-free helpers
@@ -473,7 +474,8 @@ function buildStripMaterial(
   if (surfaceReads.normal || surfaceReads.tangent) {
     throw new Error(`${context}: a ${strip.kind} has no surface normal or tangent`);
   }
-  const frame = surfaceFrame(surfaceReads, false);
+  const space = simulationSpaceGLSL(render);
+  const frame = surfaceFrame(surfaceReads, false, space);
   const width = outputOrDefault(program.outputs, "width", "0.1");
   const properties = declareStripProperties(program, layout);
   const attributes = stripLayoutAttributes(layout, strip.kind);
@@ -509,13 +511,13 @@ function buildStripMaterial(
     "vec3 fxStripDirection = fxStripPosB - fxStripPosA;",
     // A point with no joint (the first or last point of a path) faces its own segment.
     "if (dot(fxStripTangent, fxStripTangent) < 1e-12) { fxStripTangent = fxStripDirection; }",
-    "vec3 fxStripAcross = cross(fxStripTangent, cameraPosition - PARTICLE_POSITION);",
+    `vec3 fxStripAcross = cross(fxStripTangent, ${space.toCamera("PARTICLE_POSITION")});`,
     "float fxStripAcrossLength = length(fxStripAcross);",
     "bool fxStripVisible = fxStripLinked && dot(fxStripDirection, fxStripDirection) > 1e-12 && fxStripAcrossLength > 1e-10;",
     "fxStripAcross = fxStripVisible ? fxStripAcross / fxStripAcrossLength : vec3(0.0);",
     "vec3 fxModelPos = PARTICLE_POSITION + fxStripAcross * (fxStripSide * 0.5 * fxStripWidth);",
     frame.vertex,
-    "vec4 mvPosition = viewMatrix * vec4(fxModelPos, 1.0);",
+    `vec4 mvPosition = ${space.toView} * vec4(fxModelPos, 1.0);`,
     "p_cameraDistance = length(mvPosition.xyz);",
     "gl_Position = projectionMatrix * mvPosition;",
     "if (!fxStripVisible) { gl_Position = vec4(2.0, 2.0, 2.0, 1.0); }",

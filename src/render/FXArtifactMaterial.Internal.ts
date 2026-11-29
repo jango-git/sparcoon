@@ -15,8 +15,10 @@ import {
   FX_CORE_POSITION,
   meshPropertyKeyFor,
 } from "../coreLayout.js";
+import { simulationSpaceOf } from "../emitter/FXSimulationFrame.Internal.js";
 import { FX_VARIANT_ATTRIBUTE } from "../instancedParticle/FXMeshGeometry.Internal.js";
 import type { GLTypeInfo } from "../instancedParticle/glTypeInfo.js";
+import { FX_IDENTITY_MATRIX } from "../miscellaneous/math.js";
 import { fxGetQuality, qualityIndex } from "../quality/FXQuality.js";
 import type { FXPackedAttribute, FXPackedMember } from "./FXAttributePacking.js";
 import { floatGLSLType } from "./FXAttributePacking.js";
@@ -48,6 +50,11 @@ import {
   FX_PARTICLE_SLOTS_GLSL,
   FX_PARTICLE_SLOTS_UNIFORM,
 } from "./FXParticleTextures.Internal.js";
+import {
+  type FXSimulationSpaceGLSL,
+  simulationSpaceGLSL,
+  withOnUseUniforms,
+} from "./FXSimulationSpaceGLSL.Internal.js";
 
 // Three declares `modelMatrix` in the vertex prefix only, yet sets it on every program it draws: a
 // fragment-stage read (`world-matrix`, `inverse-world-matrix` - the artifact's targets list it in
@@ -339,14 +346,13 @@ function transformPreamble(outputs: Readonly<Record<string, string>>, withNormal
 }
 
 /**
- * The world-space surface frame, built for exactly what the fragment code reads
- * ({@link FXSurfaceReads}) - `geometryNormal`, `geometryTangent`, `worldPosition`, the canonical
- * author space for normals. Each builtin rides a varying vector, and the fixed part of a material is
- * what a graph's own varyings have to fit beside, so an unread one is not declared at all.
- * `fxModelPos`/`objectNormal` are already world space (no modelMatrix step - see fxWorldMatrix for
- * the explicit emitter-attach opt-in); the tangent is the plane's local +X (the u axis), so
- * billboard roll/orientation is baked in here once for every consumer (normal maps, spherical
- * normal, fresnel).
+ * The surface frame in the space the graph authors in (the simulation space for particles and
+ * strips, the world for a VFX mesh), built for exactly what the fragment code reads
+ * ({@link FXSurfaceReads}) - `geometryNormal`, `geometryTangent`, `worldPosition`. Each builtin
+ * rides a varying vector, and the fixed part of a material is what a graph's own varyings have to
+ * fit beside, so an unread one is not declared at all. `fxModelPos`/`objectNormal` are already in
+ * that space; the tangent is the plane's local +X (the u axis), so billboard roll/orientation is
+ * baked in here once for every consumer (normal maps, spherical normal, fresnel).
  *
  * `threeNormals` keeps three's view-space chain (`defaultnormal_vertex` -> `transformedNormal`,
  * `normal_vertex` -> `vNormal`), which a lit material's light and shadow chunks read whatever the
@@ -367,7 +373,11 @@ interface FXSurfaceFrame {
   readonly normalTransform: boolean;
 }
 
-export function surfaceFrame(reads: FXSurfaceReads, threeNormals: boolean): FXSurfaceFrame {
+export function surfaceFrame(
+  reads: FXSurfaceReads,
+  threeNormals: boolean,
+  space: FXSimulationSpaceGLSL,
+): FXSurfaceFrame {
   const varyings: string[] = [];
   const vertex: string[] = [];
   const fragment: string[] = [];
@@ -375,7 +385,7 @@ export function surfaceFrame(reads: FXSurfaceReads, threeNormals: boolean): FXSu
     vertex.push("vec3 objectNormal = fxNormalXform * normal;");
   }
   if (threeNormals) {
-    vertex.push("#include <defaultnormal_vertex>", "#include <normal_vertex>");
+    vertex.push(...space.threeNormals);
   }
   if (reads.normal) {
     varyings.push("varying vec3 vWorldNormal;");
@@ -407,14 +417,13 @@ export function surfaceFrame(reads: FXSurfaceReads, threeNormals: boolean): FXSu
   };
 }
 
-// `#include <project_vertex>` replacement: projects `fxModelPos`, records camera distance, feeds
-// alpha-hash.
-//
-// World to view through `viewMatrix` only, without `modelMatrix`: `fxModelPos` is authored in world
-// space, so the emitter's scene transform must not apply (a graph opts in with fxWorldMatrix).
+/**
+ * `#include <project_vertex>` replacement: projects `fxModelPos`, in the simulation space, records
+ * camera distance, feeds alpha-hash.
+ */
 function projectFromModelPos(render: FXRenderArtifact, program: FXRenderProgram): string {
   return [
-    "vec4 mvPosition = viewMatrix * vec4(fxModelPos, 1.0);",
+    `vec4 mvPosition = ${simulationSpaceGLSL(render).toView} * vec4(fxModelPos, 1.0);`,
     "p_cameraDistance = length(mvPosition.xyz);",
     "gl_Position = projectionMatrix * mvPosition;",
     // A dead particle (age >= lifetime, coreLayout.ts's convention) is pushed outside the clip
@@ -464,6 +473,8 @@ export interface FXMaterialSlots {
   readonly deltaTime: FXFrameFloatUniform;
   readonly velocity: FXFrameVec3Uniform;
   readonly angularVelocity: FXFrameVec3Uniform;
+  /** The simulation space into the world (`fxSimulationMatrix`). */
+  readonly simulationMatrix: { value: ArrayLike<number> };
   /** The drawn object's seed (`RANDOM_SEED`), declared by the mesh shaders only. */
   readonly seed: FXFrameFloatUniform;
   /** The quality level it is drawn at (`u_quality`, see `FXDrawInputs.quality`). */
@@ -474,12 +485,22 @@ export interface FXMaterialSlots {
 }
 
 /**
+ * The draw inputs a material does not declare with the others: three's `modelMatrix`,
+ * `RANDOM_SEED`, which a particle defines as its id and a mesh declares itself, and the simulation
+ * matrix, declared only where a stage reads it (`withOnUseUniforms`).
+ */
+const OWN_DECLARATIONS: ReadonlySet<string> = new Set([
+  "modelMatrix",
+  "RANDOM_SEED",
+  "fxSimulationMatrix",
+]);
+
+/**
  * @internal The declarations of the draw inputs every shader of a material reads as uniforms of its
- * own (see `FX_DRAW_INPUTS`): all but three's `modelMatrix` and `RANDOM_SEED`, which a particle
- * defines as its id and a mesh declares itself.
+ * own (see `FX_DRAW_INPUTS`), but for {@link OWN_DECLARATIONS}.
  */
 export const FX_FRAME_UNIFORM_DECLARATIONS = FX_DRAW_INPUTS.filter(
-  (input) => input.name !== "modelMatrix" && input.name !== "RANDOM_SEED",
+  (input) => !OWN_DECLARATIONS.has(input.name),
 )
   .map((input) => `uniform ${input.type} ${input.name};`)
   .join("\n");
@@ -501,6 +522,7 @@ export function createMaterialSlots(
     deltaTime: { value: 0 },
     velocity: { value: [0, 0, 0] },
     angularVelocity: { value: [0, 0, 0] },
+    simulationMatrix: { value: FX_IDENTITY_MATRIX },
     seed: { value: 0 },
     quality: { value: qualityIndex(fxGetQuality()) },
     values,
@@ -514,6 +536,7 @@ export function bindUniforms(uniforms: Record<string, IUniform>, slots: FXMateri
   uniforms["u_deltaTime"] = slots.deltaTime;
   uniforms["objectVelocity"] = slots.velocity;
   uniforms["objectAngularVelocity"] = slots.angularVelocity;
+  uniforms["fxSimulationMatrix"] = slots.simulationMatrix;
   uniforms["RANDOM_SEED"] = slots.seed;
   uniforms["u_quality"] = slots.quality;
   for (const name in slots.values) {
@@ -548,6 +571,7 @@ export function advanceMaterialSlots(
   slots.deltaTime.value = frame.deltaTime;
   slots.velocity.value = frame.objectVelocity;
   slots.angularVelocity.value = frame.objectAngularVelocity;
+  slots.simulationMatrix.value = frame.simulationMatrix;
   slots.seed.value = frame.seed;
   slots.quality.value = frame.quality;
   render.compute?.(frame, slots.values);
@@ -595,6 +619,7 @@ export function programCacheKey(
       externalSamplingKey(external),
       render.lightingIntrinsics.join(","),
       ...(drawsVariants(render) ? ["variants"] : []),
+      simulationSpaceOf(render),
       program.vertex.uniformDeclarations.join("|"),
       program.fragment.uniformDeclarations.join("|"),
       graphVaryings(program),
@@ -727,8 +752,8 @@ export function colorMaterial(options: {
   const material = new ShaderMaterial({
     name: options.name,
     uniforms: options.uniforms,
-    vertexShader: options.vertexShader,
-    fragmentShader: options.fragmentShader,
+    vertexShader: withOnUseUniforms("vertex", options.vertexShader),
+    fragmentShader: withOnUseUniforms("fragment", options.fragmentShader),
     ...(options.lit ? { lights: true } : {}),
     fog: true,
     ...flags,
@@ -777,7 +802,7 @@ export function buildUnlitArtifactMaterial(
     vertexAssignments,
   } = declareVaryings(program, layout);
   const cacheKey = programCacheKey(render, program, slots.external);
-  const frame = surfaceFrame(program.fragment.surfaceReads, false);
+  const frame = surfaceFrame(program.fragment.surfaceReads, false, simulationSpaceGLSL(render));
 
   const vertexShader = [
     FX_CORE_PARTICLE_DEFINES,
@@ -878,7 +903,7 @@ function buildLitArtifactMaterial(
     vertexAssignments,
   } = declareVaryings(program, layout);
   const cacheKey = programCacheKey(render, program, slots.external);
-  const frame = surfaceFrame(program.fragment.surfaceReads, true);
+  const frame = surfaceFrame(program.fragment.surfaceReads, true, simulationSpaceGLSL(render));
 
   const vertexShader = [
     "#define LAMBERT",
@@ -908,7 +933,7 @@ function buildLitArtifactMaterial(
     projectFromModelPos(render, program),
     "vViewPosition = - mvPosition.xyz;",
     "#if defined( USE_ENVMAP ) || defined( DISTANCE ) || defined( USE_SHADOWMAP ) || defined( USE_TRANSMISSION ) || NUM_SPOT_LIGHT_COORDS > 0",
-    "  vec4 worldPosition = vec4(particleCenter, 1.0);",
+    `  vec4 worldPosition = ${simulationSpaceGLSL(render).centerToWorld("particleCenter")};`,
     "#endif",
     "#include <shadowmap_vertex>",
     "#include <fog_vertex>",
@@ -1029,7 +1054,7 @@ function buildMeshUnlitArtifactMaterial(
     throw new Error("buildMeshUnlitArtifactMaterial: render artifact has no 'albedo' output");
   }
   const cacheKey = programCacheKey(render, program, slots.external);
-  const frame = surfaceFrame(program.fragment.surfaceReads, false);
+  const frame = surfaceFrame(program.fragment.surfaceReads, false, simulationSpaceGLSL(render));
 
   const vertexShader = [
     "varying vec2 p_uv;",
@@ -1104,7 +1129,7 @@ function buildMeshLitArtifactMaterial(
     throw new Error("buildMeshLitArtifactMaterial: render artifact has no 'albedo' output");
   }
   const cacheKey = programCacheKey(render, program, slots.external);
-  const frame = surfaceFrame(program.fragment.surfaceReads, true);
+  const frame = surfaceFrame(program.fragment.surfaceReads, true, simulationSpaceGLSL(render));
 
   const vertexShader = [
     "#define LAMBERT",
@@ -1240,7 +1265,7 @@ export function buildArtifactDepthMaterial(
     vertexAssignments,
   } = declareVaryings(program, layout);
   const cacheKey = programCacheKey(render, program, slots.external);
-  const frame = surfaceFrame(program.fragment.surfaceReads, false);
+  const frame = surfaceFrame(program.fragment.surfaceReads, false, simulationSpaceGLSL(render));
 
   const vertexShader = [
     FX_CORE_PARTICLE_DEFINES,
@@ -1306,8 +1331,8 @@ export function buildArtifactDepthMaterial(
   const material = new ShaderMaterial({
     name: "FXArtifactDepthMaterial",
     uniforms,
-    vertexShader,
-    fragmentShader,
+    vertexShader: withOnUseUniforms("vertex", vertexShader),
+    fragmentShader: withOnUseUniforms("fragment", fragmentShader),
     depthTest: true,
     depthWrite: true,
     side: DoubleSide,
@@ -1328,7 +1353,7 @@ export function buildMeshArtifactDepthMaterial(
   const program = shadowProgram(render, "buildMeshArtifactDepthMaterial");
   const renderMode = render.options?.renderMode ?? "blending";
   const cacheKey = programCacheKey(render, program, slots.external);
-  const frame = surfaceFrame(program.fragment.surfaceReads, false);
+  const frame = surfaceFrame(program.fragment.surfaceReads, false, simulationSpaceGLSL(render));
 
   const vertexShader = [
     "varying vec2 p_uv;",
@@ -1382,8 +1407,8 @@ export function buildMeshArtifactDepthMaterial(
   const material = new ShaderMaterial({
     name: "FXMeshArtifactDepthMaterial",
     uniforms,
-    vertexShader,
-    fragmentShader,
+    vertexShader: withOnUseUniforms("vertex", vertexShader),
+    fragmentShader: withOnUseUniforms("fragment", fragmentShader),
     depthTest: true,
     depthWrite: true,
     side: DoubleSide,

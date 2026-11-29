@@ -1,6 +1,10 @@
-import type { Vector3, WebGLRenderer } from "three";
+import type { WebGLRenderer } from "three";
 
-import type { FXEmitterTransform, FXParticleKernelArtifact } from "../artifact/FXArtifact.js";
+import type {
+  FXEmitterTransform,
+  FXParticleKernelArtifact,
+  FXSimulationSpace,
+} from "../artifact/FXArtifact.js";
 import type { FXSlotLayout } from "../instancedParticle/FXParticleSlot.js";
 import { FXTransformFeedbackParticle } from "../instancedParticle/FXTransformFeedbackParticle.js";
 import type { GLTypeInfo } from "../instancedParticle/glTypeInfo.js";
@@ -22,6 +26,7 @@ import { attributeViews, particleMeshParts } from "./FXEmitterDriver.Internal.js
 import { FXGPUParticleOrder } from "./FXGPUParticleOrder.Internal.js";
 import type { FXKernelResources } from "./FXKernelResources.Internal.js";
 import type { FXLinkedProgram } from "./FXLinkedProgram.Internal.js";
+import type { FXSortEye } from "./FXSimulationFrame.Internal.js";
 import { FXTransformFeedbackSimulationHolder } from "./FXTransformFeedbackSimulationHolder.js";
 
 /**
@@ -59,7 +64,7 @@ export class FXGPUEmitterDriver implements FXEmitterDriver {
   private readonly order: FXGPUParticleOrder | undefined;
 
   constructor(options: FXGPUEmitterDriverOptions) {
-    const { kernel, renderer, draw, capacity, resources, view, sorted } = options;
+    const { kernel, renderer, draw, capacity, resources, view, sorted, simulationSpace } = options;
     // The holder first: it checks the kernel fits this GPU before any particle buffer exists. A
     // throw from here on (a render the slot cannot draw among them) goes to the caller
     // (FXEmitter.fromArtifacts), which falls back to FXJSEmitterDriver - so what is already
@@ -67,7 +72,9 @@ export class FXGPUEmitterDriver implements FXEmitterDriver {
     const simulation = new FXTransformFeedbackSimulationHolder(renderer, kernel, resources, view);
     let order: FXGPUParticleOrder | undefined;
     try {
-      order = sorted ? new FXGPUParticleOrder(renderer, simulation.slot, capacity) : undefined;
+      order = sorted
+        ? new FXGPUParticleOrder(renderer, simulation.slot, capacity, simulationSpace)
+        : undefined;
       const parts = particleMeshParts(simulation.slot, draw, order?.textures);
       this.currentLayout = parts.layout;
       this.mesh = new FXTransformFeedbackParticle(
@@ -209,8 +216,8 @@ export class FXGPUEmitterDriver implements FXEmitterDriver {
     this.gpuTickInherited = NOTHING_INHERITED;
   }
 
-  public prepareDraw(cameraWorldPosition: Vector3 | undefined): void {
-    this.order?.prepare(this.mesh.readBuffer(), cameraWorldPosition);
+  public prepareDraw(eye: FXSortEye | undefined): void {
+    this.order?.prepare(this.mesh.readBuffer(), eye);
   }
 
   public applyBindingValues(values: Readonly<Record<string, number | Float32Array>>): void {
@@ -286,6 +293,8 @@ export interface FXGPUEmitterDriverOptions {
   readonly view: FXCameraView | undefined;
   /** Draws back to front, in the order {@link FXEmitterDriver.prepareDraw} keeps. */
   readonly sorted: boolean;
+  /** The space its particles are simulated in, which its sort measures distances in. */
+  readonly simulationSpace: FXSimulationSpace;
 }
 
 // What a pass without births uploads: its spawn branch runs for no slot, so any value does.

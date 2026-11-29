@@ -14,6 +14,7 @@ import type {
 } from "../../src/artifact/FXArtifact";
 import {
   FX_TRANSFORM_FEEDBACK_BIRTH_AGE_COUNT_UNIFORM,
+  FX_TRANSFORM_FEEDBACK_MODEL_MATRIX_UNIFORM,
   FX_TRANSFORM_FEEDBACK_SCENE_DEPTH_UNIFORM,
   FX_TRANSFORM_FEEDBACK_SPAWN_ID_BASE_UNIFORM,
   FX_TRANSFORM_FEEDBACK_SPAWN_RANGE_COUNT_UNIFORM,
@@ -349,9 +350,9 @@ describe("FXEmitter GPU spawn passes", () => {
 
     // The tick's pass at the tick's pose (-1) carries the second burst; the first, posed
     // elsewhere (+1), gets a pass of its own after it - the translation column of each pass.
-    const translations = callsNamed(gl, "uniformMatrix4fv").map(
-      (call) => (call.args[2] as readonly number[])[12],
-    );
+    const translations = callsNamed(gl, "uniformMatrix4fv")
+      .filter((call) => call.uniform === FX_TRANSFORM_FEEDBACK_MODEL_MATRIX_UNIFORM)
+      .map((call) => (call.args[2] as readonly number[])[12]);
     expect(translations).toEqual([-1, 1]);
     // Consecutive slots, no overlap: the tick's births first, then the others.
     expect(draws(gl)).toEqual([

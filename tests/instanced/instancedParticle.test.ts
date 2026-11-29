@@ -159,7 +159,7 @@ describe("FXInstancedParticle - fixed-capacity ring", () => {
     setAge(mesh, 1, 5); // slot 1 dies
     mesh.advanceAges(0);
 
-    mesh.sortByDistance(new Vector3(0, 0, -10));
+    mesh.sortByDistance({ position: new Vector3(0, 0, -10), metric: undefined });
     const position = fieldOf(mesh, "position");
 
     // Back to front from a camera at z = -10: z 3, 2, 0; the dead slot goes behind them all.

@@ -1,4 +1,4 @@
-import type { BufferGeometry, Material, Vector3 } from "three";
+import type { BufferGeometry, Material } from "three";
 import {
   InstancedBufferGeometry,
   InstancedInterleavedBuffer,
@@ -8,6 +8,7 @@ import {
 } from "three";
 
 import { FX_AGE, FX_LIFETIME, FX_POSITION_X, FX_POSITION_Y, FX_POSITION_Z } from "../coreLayout.js";
+import type { FXSortEye } from "../emitter/FXSimulationFrame.Internal.js";
 import type { FXPackedAttribute } from "../render/FXAttributePacking.js";
 import { markRange } from "../render/FXBufferUpload.Internal.js";
 import {
@@ -228,8 +229,8 @@ export class FXInstancedParticle extends Mesh {
 
   /**
    * Reorders the slots back-to-front for correct alpha blending. Distances are from each center as
-   * stored: the shader projects positions as they are (it applies no `modelMatrix`, so the mesh's
-   * transform moves nothing on screen), and so does this sort.
+   * stored, in the emitter's simulation space, to the camera `eye` gives in that space, measured
+   * by its metric so they order as in the world.
    *
    * Dead slots sort behind every live one, so a sort also gathers the live particles into
    * `[0, liveCount)`: the drawn range shrinks to them and the cursor restarts right after them,
@@ -237,7 +238,7 @@ export class FXInstancedParticle extends Mesh {
    * around the ring. Slot stability is given up here by design - a sorted emitter keeps no
    * per-slot history (the editor rejects trails on one).
    */
-  public sortByDistance(cameraWorldPosition: Vector3): void {
+  public sortByDistance(eye: FXSortEye): void {
     // Shrinks the drawn range below: never call this while a trail records this mesh (a slot past
     // the new range would keep its recorded live points) - an emitter with a trail never sorts.
     const instanceCount = this.highWaterMark;
@@ -253,6 +254,7 @@ export class FXInstancedParticle extends Mesh {
     const { slots } = this;
     const { stride } = this.slot;
     const { position, lifecycle } = this.core;
+    const { position: camera, metric } = eye;
     for (let particleIndex = 0; particleIndex < instanceCount; particleIndex++) {
       this.sortingIndices[particleIndex] = particleIndex;
       const offset = particleIndex * stride;
@@ -261,11 +263,15 @@ export class FXInstancedParticle extends Mesh {
         this.sortingSquaredDistances[particleIndex] = -1;
         continue;
       }
-      const deltaX = slots[offset + position + FX_POSITION_X] - cameraWorldPosition.x;
-      const deltaY = slots[offset + position + FX_POSITION_Y] - cameraWorldPosition.y;
-      const deltaZ = slots[offset + position + FX_POSITION_Z] - cameraWorldPosition.z;
+      const deltaX = slots[offset + position + FX_POSITION_X] - camera.x;
+      const deltaY = slots[offset + position + FX_POSITION_Y] - camera.y;
+      const deltaZ = slots[offset + position + FX_POSITION_Z] - camera.z;
       this.sortingSquaredDistances[particleIndex] =
-        deltaX * deltaX + deltaY * deltaY + deltaZ * deltaZ;
+        metric === undefined
+          ? deltaX * deltaX + deltaY * deltaY + deltaZ * deltaZ
+          : deltaX * (metric[0] * deltaX + metric[3] * deltaY + metric[6] * deltaZ) +
+            deltaY * (metric[1] * deltaX + metric[4] * deltaY + metric[7] * deltaZ) +
+            deltaZ * (metric[2] * deltaX + metric[5] * deltaY + metric[8] * deltaZ);
     }
 
     const sortingSquaredDistances = this.sortingSquaredDistances;

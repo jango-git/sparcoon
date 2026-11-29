@@ -17,6 +17,8 @@ export const FX_TRANSFORM_FEEDBACK_DELTA_TIME_UNIFORM = "u_fxDt";
 export const FX_TRANSFORM_FEEDBACK_MODEL_MATRIX_UNIFORM = "u_fxModelMatrix";
 export const FX_TRANSFORM_FEEDBACK_OBJECT_VELOCITY_UNIFORM = "u_fxObjectVelocity";
 export const FX_TRANSFORM_FEEDBACK_OBJECT_ANGULAR_VELOCITY_UNIFORM = "u_fxObjectAngularVelocity";
+/** The simulation space into the world (mat4, `FXEmitterTransform.simulationMatrix`). */
+export const FX_TRANSFORM_FEEDBACK_SIMULATION_MATRIX_UNIFORM = "u_fxSimulationMatrix";
 // The quality level the pass simulates at, as a float (see `FXDrawInputs.quality`).
 export const FX_TRANSFORM_FEEDBACK_QUALITY_UNIFORM = "u_fxQuality";
 // The tail of a pass's spawn range born earlier in its tick: how many of its births (an int), and

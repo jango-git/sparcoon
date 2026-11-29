@@ -6,6 +6,7 @@ import type {
   FXEmitterTransform,
   FXParticleKernelArtifact,
   FXRenderArtifact,
+  FXSimulationSpace,
 } from "../artifact/FXArtifact.js";
 import type { FXSlotLayout } from "../instancedParticle/FXParticleSlot.js";
 import { acquireGeometrySource } from "../instancedParticle/primitiveGeometry.js";
@@ -15,6 +16,7 @@ import {
   assertValidPositiveInteger,
   assertValidPositiveNumber,
 } from "../miscellaneous/asserts.js";
+import { FX_IDENTITY_MATRIX } from "../miscellaneous/math.js";
 import {
   assertQualityLevel,
   fxGetQuality,
@@ -72,6 +74,12 @@ import type { FXLinkedProgram } from "./FXLinkedProgram.Internal.js";
 import { FXObjectMotionTracker } from "./FXObjectMotion.Internal.js";
 import { sampleObjectMotion } from "./FXObjectMotionSample.Internal.js";
 import { FXParticleEventChannel } from "./FXParticleEventChannel.Internal.js";
+import {
+  FXSimulationFrame,
+  type FXSortEye,
+  type FXWorldPose,
+  simulationSpaceOf,
+} from "./FXSimulationFrame.Internal.js";
 
 /**
  * @internal What {@link FXEmitter.prepare} checked and read: the inputs of an emitter that
@@ -173,10 +181,13 @@ export class FXEmitter extends Object3D {
     velocity: number[];
     angularVelocity: number[];
   } = {
-    worldMatrix: [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1],
+    worldMatrix: [...FX_IDENTITY_MATRIX],
     velocity: [0, 0, 0],
     angularVelocity: [0, 0, 0],
   };
+  /** The space its particles are simulated in, as of the latest tick: what every pose handed to
+   *  the driver, the materials' motion, the events and the sort camera are converted by. */
+  private readonly simulation: FXSimulationFrame;
 
   private readonly motionTracker = new FXObjectMotionTracker();
 
@@ -199,14 +210,19 @@ export class FXEmitter extends Object3D {
     limits: FXRenderBudget | undefined,
     defaultInherited: Float32Array,
     cameraView: FXCameraView | undefined,
+    simulationSpace: FXSimulationSpace,
   ) {
     super();
     this.world = world;
     this.cameraView = cameraView;
     this.defaultInherited = defaultInherited;
-    this.stripBirth = { transform: this.emitterTransform, inherited: defaultInherited };
+    this.simulation = new FXSimulationFrame(simulationSpace);
+    this.stripBirth = {
+      transform: this.simulation.tickPose,
+      inherited: defaultInherited,
+    };
     const channel = (kind: FXParticleEventKind): FXParticleEventChannel =>
-      new FXParticleEventChannel(driver.slot, (sink) => {
+      new FXParticleEventChannel(driver.slot, this.simulation, (sink) => {
         driver.watch(kind, sink);
       });
     this.events = { birth: channel("birth"), death: channel("death") };
@@ -362,6 +378,11 @@ export class FXEmitter extends Object3D {
       );
     }
     assertQualityLevel(options.minQuality ?? "low", "FXEmitter.fromArtifacts.options.minQuality");
+    const space = simulationSpaceOf(behavior);
+    assertRenderSpace(options.particles, space, "FXEmitter.fromArtifacts.options.particles");
+    for (const kind of FX_STRIP_KINDS) {
+      assertRenderSpace(options[kind]?.render, space, `FXEmitter.fromArtifacts.options.${kind}`);
+    }
 
     // A missing or unreadable asset throws on either backend.
     const assets: FXAppAssets = {
@@ -406,6 +427,7 @@ export class FXEmitter extends Object3D {
           resources: gpuResources,
           view: cameraView,
           sorted: options.sort !== undefined,
+          simulationSpace: simulationSpaceOf(behavior),
         });
       } catch (error) {
         console.warn(
@@ -433,6 +455,7 @@ export class FXEmitter extends Object3D {
         deviceLimits(options.renderer),
         defaultInherited,
         cameraView,
+        simulationSpaceOf(behavior),
       );
     } catch (error) {
       driver.destroy();
@@ -832,6 +855,7 @@ export class FXEmitter extends Object3D {
     if (render === undefined && this.sort !== undefined) {
       throw new Error("FXEmitter.applyRenderArtifact: an emitter that sorts draws its particles");
     }
+    assertRenderSpace(render, this.simulation.space, "FXEmitter.applyRenderArtifact.render");
     const draw = particleDrawOf(render, options.textures, options.geometries ?? {});
     if (draw !== undefined && render !== undefined) {
       this.carryParameters(draw.material, render);
@@ -877,6 +901,7 @@ export class FXEmitter extends Object3D {
     if (options !== undefined && this.sort !== undefined) {
       throw new Error(`FXEmitter.applyStripArtifact: an emitter that sorts cannot have a ${kind}`);
     }
+    assertRenderSpace(options?.render, this.simulation.space, "FXEmitter.applyStripArtifact");
     this.strips.replace(kind, options, textures, (strip) => {
       if (options !== undefined) {
         this.carryParameters(strip.artifactMaterial, options.render);
@@ -922,9 +947,11 @@ export class FXEmitter extends Object3D {
     frame.time = elapsedTime;
     frame.deltaTime = deltaTime;
     frame.modelMatrix = modelMatrix;
+    frame.simulationMatrix = this.simulation.simulationMatrix;
+    const motion = this.simulation.tickPose;
     // Always length 3 (see its declaration).
-    frame.objectVelocity = this.emitterTransform.velocity as [number, number, number];
-    frame.objectAngularVelocity = this.emitterTransform.angularVelocity as [number, number, number];
+    frame.objectVelocity = motion.velocity as [number, number, number];
+    frame.objectAngularVelocity = motion.angularVelocity as [number, number, number];
     frame.quality = qualityIndex(this.level);
     material.advance(frame);
   }
@@ -939,13 +966,13 @@ export class FXEmitter extends Object3D {
 
   // The emitter's world matrix as the reused snapshot the kernel reads: the mesh's `matrixWorld`,
   // the pose a graph places its particles by. `Matrix4.elements` is already column-major.
-  private worldTransform(): FXEmitterTransform {
+  private worldTransform(): FXWorldPose {
     this.mesh.updateWorldMatrix(true, false);
     return this.copyWorldMatrix();
   }
 
   // worldTransform without updating `matrixWorld`: for a caller that just did.
-  private copyWorldMatrix(): FXEmitterTransform {
+  private copyWorldMatrix(): FXWorldPose {
     const world = this.mesh.matrixWorld.elements;
     const transform = this.emitterTransform;
     for (let i = 0; i < 16; i += 1) {
@@ -966,6 +993,7 @@ export class FXEmitter extends Object3D {
     this.emitterTransform.angularVelocity[2] = motion.angularVelocity[2];
     // Sampling the motion updated `matrixWorld`; a settled emitter's draw stage reads the pose too.
     const transform = this.copyWorldMatrix();
+    const simulated = this.simulation.beginTick(transform);
     this.driver.advance(deltaTime);
     this.applyQuality(fxGetQuality());
 
@@ -996,12 +1024,12 @@ export class FXEmitter extends Object3D {
     // range of the tick's single pass; the ones born through the tick last, its tail), then every
     // birth at another pose (one GPU pass each) - so the two number their particles alike, and no
     // newborn is updated in its own tick.
-    this.driver.beginTick(deltaTime, transform);
+    this.driver.beginTick(deltaTime, simulated);
     const elsewhere = this.birthsElsewhere;
 
     for (const birth of this.dueBirths) {
       if (birth.matrix !== undefined && sameMatrix(birth.matrix, transform.worldMatrix)) {
-        this.seed(birth.count, transform, this.defaultInherited);
+        this.seed(birth.count, simulated, this.defaultInherited);
       } else {
         elsewhere.push(birth);
       }
@@ -1014,7 +1042,7 @@ export class FXEmitter extends Object3D {
 
       if (pending.delay <= 0) {
         this.pendingBursts.splice(i, 1);
-        this.spawnScheduled(pending.count, pending.origin, transform);
+        this.spawnScheduled(pending.count, pending.origin, simulated);
       }
     }
 
@@ -1053,7 +1081,7 @@ export class FXEmitter extends Object3D {
             sweptCount === 0 ? playBirthAges(carried, gained, emitDeltaTime, deltaTime) : undefined;
           sweptCount += particlesToSpawn;
         } else {
-          this.spawnScheduled(particlesToSpawn, play.origin, transform);
+          this.spawnScheduled(particlesToSpawn, play.origin, simulated);
         }
       }
 
@@ -1065,13 +1093,13 @@ export class FXEmitter extends Object3D {
     if (sweptCount > 0) {
       this.seed(
         sweptCount,
-        transform,
+        simulated,
         this.defaultInherited,
         sweptAges ?? spreadBirthAges(sweptCount, deltaTime),
       );
     }
 
-    this.driver.endTick(deltaTime, transform);
+    this.driver.endTick(deltaTime, simulated);
     for (const birth of elsewhere) {
       this.seedDue(birth, transform);
     }
@@ -1106,20 +1134,17 @@ export class FXEmitter extends Object3D {
   }
 
   // A due birth seeded on its own: from its origin, or from the pose of its call at the tick's motion.
-  private seedDue(birth: FXDueBirth, tick: FXEmitterTransform): void {
+  private seedDue(birth: FXDueBirth, tick: FXWorldPose): void {
     if (birth.origin !== undefined) {
-      this.seed(birth.count, birth.origin.pose, birth.origin.inherited);
+      this.seed(birth.count, this.simulation.poseOf(birth.origin.pose), birth.origin.inherited);
       return;
     }
-    this.seed(
-      birth.count,
-      {
-        worldMatrix: birth.matrix ?? tick.worldMatrix,
-        velocity: tick.velocity,
-        angularVelocity: tick.angularVelocity,
-      },
-      this.defaultInherited,
-    );
+    const pose = this.simulation.poseOf({
+      worldMatrix: birth.matrix ?? tick.worldMatrix,
+      velocity: tick.velocity,
+      angularVelocity: tick.angularVelocity,
+    });
+    this.seed(birth.count, pose, this.defaultInherited);
   }
 
   private hasScheduledBirths(): boolean {
@@ -1276,12 +1301,13 @@ export class FXEmitter extends Object3D {
     // `fraction` is public, so clamped here: above 1 it would grow the accumulator unbounded.
     this.sortingAccumulator +=
       Math.min(Math.max(this.sort.fraction, 0), 1) * qualitySortScale(this.level);
-    let cameraWorldPosition: Vector3 | undefined;
+    let eye: FXSortEye | undefined;
     if (this.sortingAccumulator >= 1) {
       this.sortingAccumulator -= 1;
-      cameraWorldPosition = this.camera?.getWorldPosition(this.sortingCameraWorldPosition);
+      const camera = this.camera?.getWorldPosition(this.sortingCameraWorldPosition);
+      eye = camera === undefined ? undefined : this.simulation.sortEye(camera);
     }
-    this.driver.prepareDraw(cameraWorldPosition);
+    this.driver.prepareDraw(eye);
   }
 }
 
@@ -1358,7 +1384,7 @@ function advancePlayClock(play: FXActivePlay, deltaTime: number): typeof playClo
 /** A birth from somewhere else than the emitter's pose: its full pose, and what it inherits. Only
  *  such a birth inherits from a particle - one at the emitter's pose takes the defaults. */
 interface FXBirthOrigin {
-  readonly pose: FXEmitterTransform;
+  readonly pose: FXWorldPose;
   readonly inherited: Float32Array;
 }
 
@@ -1471,4 +1497,17 @@ function withoutExternalUniforms(
     }
   }
   return kept;
+}
+
+/** Throws when `render` draws particle data of another space than its emitter simulates in. */
+function assertRenderSpace(
+  render: FXRenderArtifact | undefined,
+  space: FXSimulationSpace,
+  subject: string,
+): void {
+  if (render !== undefined && simulationSpaceOf(render) !== space) {
+    throw new Error(
+      `${subject}: drawn for ${simulationSpaceOf(render)} space, but the emitter simulates in ${space} space`,
+    );
+  }
 }

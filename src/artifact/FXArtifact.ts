@@ -27,16 +27,28 @@ export interface FXAttributeDecl {
 }
 
 /**
- * Emitter world transform passed to spawn/update: `matrixWorld` as a column-major mat4 (16 floats),
- * read through the shared `world-matrix` node; `velocity`/`angularVelocity` are the emitter's
- * world-space linear/angular velocity (units and radians per second), read through the
- * `object-velocity`/`object-angular-velocity` nodes. The whole argument is optional - a graph
- * reading none of these never touches it - but each field, once passed, is always fully populated.
+ * Where an emitter's particles live, and every value its graphs compute: `"world"` is world space,
+ * `"emitter"` the emitter's own frame, so its particles move, turn and scale with it.
+ */
+export type FXSimulationSpace = "world" | "emitter";
+
+/**
+ * The emitter's pose and motion passed to spawn/update, in its {@link FXSimulationSpace}:
+ * `worldMatrix` (column-major mat4, 16 floats, read through the shared `world-matrix` node) takes
+ * the emitter's frame into the simulation space - its `matrixWorld` in a world-space emitter, and in
+ * an emitter-space one the pose the call spawns from relative to the emitter's current pose (the
+ * identity for a birth at that pose). `velocity`/`angularVelocity` are the emitter's linear/angular
+ * velocity (units and radians per second) in the simulation space, read through the
+ * `object-velocity`/`object-angular-velocity` nodes. `simulationMatrix` takes the simulation space
+ * into the world: the identity in a world-space emitter, its current `matrixWorld` in an
+ * emitter-space one. The whole argument is optional - a graph reading none of these never touches
+ * it - but each field, once passed, is always fully populated.
  */
 export interface FXEmitterTransform {
   readonly worldMatrix: readonly number[];
   readonly velocity: readonly number[];
   readonly angularVelocity: readonly number[];
+  readonly simulationMatrix: readonly number[];
 }
 
 /**
@@ -192,6 +204,9 @@ export interface FXRenderProgram {
 
 /** Render half of an emitted effect: compiled GLSL spliced into a Three material, plus live uniforms. */
 export interface FXRenderArtifact {
+  /** The space the particle data it draws is in; absent => `"world"`. Must be its emitter's
+   *  ({@link FXBehaviorArtifact.simulationSpace}). */
+  readonly simulationSpace?: FXSimulationSpace;
   /**
    * Lighting capability: the sorted, deduplicated set of `fx_`-ABI shade intrinsics the graph's
    * lighting nodes call (e.g. `["fxLambertShade"]`), derived from the graph (not authored). Empty =>
@@ -295,6 +310,8 @@ export type FXKernelResourceField =
  * plus the slot's layout and live bindings. Its math helpers come from `sparcoon/helpers`.
  */
 export interface FXBehaviorArtifact extends FXKernelResourceNames {
+  /** The space its particles are simulated in; absent => `"world"`. */
+  readonly simulationSpace?: FXSimulationSpace;
   /**
    * The particle slot: its fields back to back in this order (`slotLayout`), core `position` and
    * `lifecycle` included - the layout `spawn`/`update` index by literal offsets, and every field the

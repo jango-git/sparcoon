@@ -18,13 +18,27 @@ on the minor it was built for - after such an update, re-export every effect.
   another emitter, which the level has thinned already.
 - An emitter draws several meshes, each particle one of them, in one draw call. An effect asks for
   every mesh by its name. See [Mesh variants](README.md#mesh-variants).
+- An emitter can simulate in its own space, as the editor sets it: its particles, their trails and
+  ribbons move, turn and scale with it. See [Moving an emitter](README.md#moving-an-emitter).
+  Particle events and spawn origins are in world space in both.
 - Particles can sample the surface of a mesh of your scene, a skinned one in the pose three last
   rendered it in, in the world, where three draws it, with the surface's velocity there. An effect
   takes the `Mesh` or `SkinnedMesh` among its assets, and `FXEmitter.fromArtifacts` takes it in
   `meshes`. See [Meshes of the scene](README.md#meshes-of-the-scene).
 
+### Changed
+
+- **Breaking:** `FXEmitterTransform` and `FXDrawInputs` take a `simulationMatrix`, the emitter's
+  simulation space into the world (the identity for a world-space emitter and for a VFX mesh). The
+  pose and velocities of an `FXEmitterTransform` and the velocities of `FXDrawInputs` are in that
+  space. `FXBehaviorArtifact` and `FXRenderArtifact` take an optional `simulationSpace`. Only code
+  that builds artifacts, or calls their kernels or `compute`, by hand is affected.
+
 ### Fixed
 
+- A lit particle or VFX mesh of a rotated emitter or mesh received shadows offset along its normal
+  turned by that rotation twice, under a light with `shadow.normalBias`. The offset now follows the
+  normal it is shaded with.
 - An emitter with nothing to draw, settled or below its quality level, sends no draw call for its
   particles, trail and ribbon, the shadow pass included. Each one cost a draw call every frame
   before.

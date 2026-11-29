@@ -1,5 +1,6 @@
-import type { Vector3, WebGLRenderer } from "three";
+import type { WebGLRenderer } from "three";
 
+import type { FXSimulationSpace } from "../artifact/FXArtifact.js";
 import { FX_AGE, FX_LIFETIME, FX_POSITION_X, FX_POSITION_Y, FX_POSITION_Z } from "../coreLayout.js";
 import {
   coreOffsets,
@@ -22,6 +23,7 @@ import {
 } from "../render/FXParticleTextures.Internal.js";
 import { type FXContextLease, FXContextLeases } from "./FXContextLeases.Internal.js";
 import { FXLinkedProgram, FXProgramBinding } from "./FXLinkedProgram.Internal.js";
+import type { FXSortEye } from "./FXSimulationFrame.Internal.js";
 
 const ERROR_PREFIX = "FXGPUParticleOrder";
 
@@ -32,6 +34,7 @@ const RANK_UNIFORMS = [
   "u_position",
   "u_lifecycle",
   "u_camera",
+  "u_metric",
   "u_orderSize",
 ] as const;
 
@@ -40,46 +43,51 @@ type FXRankUniform = (typeof RANK_UNIFORMS)[number];
 const slotFloat = (offset: string, component: number): string =>
   `fxParticleSlotFloat(start + ${offset} + ${String(component)})`;
 
-// One point per slot, drawn into the order texture at the slot's rank: how many slots are drawn
-// before it.
-const RANK_VERTEX_SOURCE = [
-  "#version 300 es",
-  "precision highp float;",
-  "precision highp int;",
-  "uniform int u_capacity;",
-  "uniform int u_stride;",
-  "uniform int u_position;",
-  "uniform int u_lifecycle;",
-  "uniform vec3 u_camera;",
-  "uniform ivec2 u_orderSize;",
-  "flat out highp uint v_slot;",
-  FX_PARTICLE_SLOTS_GLSL,
-  // The squared distance from the camera, -1 for a dead slot.
-  "float fxSortKey(int slot) {",
-  "  int start = slot * u_stride;",
-  `  if (${slotFloat("u_lifecycle", FX_AGE)} >= ${slotFloat("u_lifecycle", FX_LIFETIME)}) {`,
-  "    return -1.0;",
-  "  }",
-  `  vec3 delta = vec3(${slotFloat("u_position", FX_POSITION_X)}, ` +
-    `${slotFloat("u_position", FX_POSITION_Y)}, ${slotFloat("u_position", FX_POSITION_Z)}) - u_camera;`,
-  "  return dot(delta, delta);",
-  "}",
-  "void main() {",
-  "  float key = fxSortKey(gl_VertexID);",
-  "  int rank = 0;",
-  "  for (int other = 0; other < u_capacity; other++) {",
-  "    float otherKey = fxSortKey(other);",
-  // Farther first; of two at one distance the lower slot, so no two slots share a rank.
-  "    if (otherKey > key || (otherKey == key && other < gl_VertexID)) {",
-  "      rank++;",
-  "    }",
-  "  }",
-  "  vec2 texel = vec2(fxParticleTexel(u_orderSize, rank)) + 0.5;",
-  "  gl_Position = vec4(texel / vec2(u_orderSize) * 2.0 - 1.0, 0.0, 1.0);",
-  "  gl_PointSize = 1.0;",
-  "  v_slot = uint(gl_VertexID);",
-  "}",
-].join("\n");
+/**
+ * One point per slot, drawn into the order texture at the slot's rank: how many slots are drawn
+ * before it. `measured` sorts an emitter-space emitter's particles by the squared distance its
+ * `u_metric` measures, which orders them as in the world.
+ */
+const rankVertexSource = (measured: boolean): string =>
+  [
+    "#version 300 es",
+    "precision highp float;",
+    "precision highp int;",
+    "uniform int u_capacity;",
+    "uniform int u_stride;",
+    "uniform int u_position;",
+    "uniform int u_lifecycle;",
+    "uniform vec3 u_camera;",
+    ...(measured ? ["uniform mat3 u_metric;"] : []),
+    "uniform ivec2 u_orderSize;",
+    "flat out highp uint v_slot;",
+    FX_PARTICLE_SLOTS_GLSL,
+    // The squared distance from the camera, -1 for a dead slot.
+    "float fxSortKey(int slot) {",
+    "  int start = slot * u_stride;",
+    `  if (${slotFloat("u_lifecycle", FX_AGE)} >= ${slotFloat("u_lifecycle", FX_LIFETIME)}) {`,
+    "    return -1.0;",
+    "  }",
+    `  vec3 delta = vec3(${slotFloat("u_position", FX_POSITION_X)}, ` +
+      `${slotFloat("u_position", FX_POSITION_Y)}, ${slotFloat("u_position", FX_POSITION_Z)}) - u_camera;`,
+    measured ? "  return dot(delta, u_metric * delta);" : "  return dot(delta, delta);",
+    "}",
+    "void main() {",
+    "  float key = fxSortKey(gl_VertexID);",
+    "  int rank = 0;",
+    "  for (int other = 0; other < u_capacity; other++) {",
+    "    float otherKey = fxSortKey(other);",
+    // Farther first; of two at one distance the lower slot, so no two slots share a rank.
+    "    if (otherKey > key || (otherKey == key && other < gl_VertexID)) {",
+    "      rank++;",
+    "    }",
+    "  }",
+    "  vec2 texel = vec2(fxParticleTexel(u_orderSize, rank)) + 0.5;",
+    "  gl_Position = vec4(texel / vec2(u_orderSize) * 2.0 - 1.0, 0.0, 1.0);",
+    "  gl_PointSize = 1.0;",
+    "  v_slot = uint(gl_VertexID);",
+    "}",
+  ].join("\n");
 
 const RANK_FRAGMENT_SOURCE = [
   "#version 300 es",
@@ -92,10 +100,12 @@ const RANK_FRAGMENT_SOURCE = [
   "}",
 ].join("\n");
 
-/** One program for every order on a context: what differs between emitters is uniforms. */
-const rankPrograms = new FXContextLeases<"rank", FXLinkedProgram>((gl, program) => {
-  program.delete();
-});
+/** One program per sort kind on a context: what differs between emitters is uniforms. */
+const rankPrograms = new FXContextLeases<"rank" | "rank-measured", FXLinkedProgram>(
+  (gl, program) => {
+    program.delete();
+  },
+);
 
 /**
  * @internal The back-to-front order of a sorted GPU emitter's particles, kept on the GPU, and the
@@ -134,6 +144,7 @@ export class FXGPUParticleOrder {
     private readonly renderer: WebGLRenderer,
     slot: FXSlotLayout,
     private readonly capacity: number,
+    simulationSpace: FXSimulationSpace,
   ) {
     const gl = renderer.getContext() as WebGL2RenderingContext;
     this.gl = gl;
@@ -151,10 +162,12 @@ export class FXGPUParticleOrder {
     this.attachOrder();
     /* Built outside the world's tick, possibly right before a draw. */
     renderer.resetState();
+    const measured = simulationSpace === "emitter";
     this.programLease = rankPrograms.acquire(
       gl,
-      "rank",
-      () => new FXLinkedProgram(gl, RANK_VERTEX_SOURCE, RANK_FRAGMENT_SOURCE, [], ERROR_PREFIX),
+      measured ? "rank-measured" : "rank",
+      () =>
+        new FXLinkedProgram(gl, rankVertexSource(measured), RANK_FRAGMENT_SOURCE, [], ERROR_PREFIX),
     );
     this.locations = new FXProgramBinding(
       this.programLease.resource,
@@ -181,15 +194,15 @@ export class FXGPUParticleOrder {
 
   /**
    * Readies the draw: copies the slots from `buffer` (the half the mesh draws) when written since,
-   * then, given `camera`, orders them back to front from it (world space, as the slots are).
+   * then, given `eye`, orders them back to front from it.
    */
-  public prepare(buffer: WebGLBuffer, camera: Vector3 | undefined): void {
+  public prepare(buffer: WebGLBuffer, eye: FXSortEye | undefined): void {
     if (this.written) {
       this.capture(buffer);
       this.written = false;
     }
-    if (camera !== undefined) {
-      this.rank(camera);
+    if (eye !== undefined) {
+      this.rank(eye);
     }
   }
 
@@ -225,7 +238,7 @@ export class FXGPUParticleOrder {
     deferStateReset(this.renderer);
   }
 
-  private rank(camera: Vector3): void {
+  private rank({ position: camera, metric }: FXSortEye): void {
     const gl = this.gl;
     const locations = this.locations.get();
     if (locations === null) {
@@ -249,6 +262,9 @@ export class FXGPUParticleOrder {
     gl.uniform1i(locations.u_position, this.core.position);
     gl.uniform1i(locations.u_lifecycle, this.core.lifecycle);
     gl.uniform3f(locations.u_camera, camera.x, camera.y, camera.z);
+    if (metric !== undefined) {
+      gl.uniformMatrix3fv(locations.u_metric, false, metric as number[]);
+    }
     gl.uniform2i(locations.u_orderSize, this.orderSize.width, this.orderSize.height);
     gl.drawArrays(gl.POINTS, 0, this.capacity);
     gl.bindFramebuffer(gl.FRAMEBUFFER, null);

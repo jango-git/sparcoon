@@ -231,7 +231,7 @@ describe("lit ShaderMaterial assembly (non-empty lighting capability)", () => {
     expect(fragmentShader).toContain("vec4 fxLambertShade(vec4 diffuseColor, vec3 worldNormal) {");
     expect(fragmentShader).not.toContain("fxAmbientShade");
     expect(fragmentShader).toContain(
-      "vec3 normal = normalize( mat3( viewMatrix ) * worldNormal );",
+      "vec3 normal = normalize( (mat3(viewMatrix) * worldNormal) );",
     );
 
     // geometryNormal builtin (world) at the top of main; unlit tail (shading already lives in albedo).

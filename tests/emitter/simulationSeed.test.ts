@@ -7,6 +7,7 @@ const TRANSFORM: FXEmitterTransform = {
   worldMatrix: [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1],
   velocity: [0, 0, 0],
   angularVelocity: [0, 0, 0],
+  simulationMatrix: [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1],
 };
 
 /** A behavior recording the seed each of its kernels is called with. */

@@ -1,5 +1,10 @@
 export const EPSILON = 1e-6;
 
+/** The 4x4 identity, column-major. Shared: never written. */
+export const FX_IDENTITY_MATRIX: readonly number[] = [
+  1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1,
+];
+
 // sRGB <-> linear transfer matching three's GLSL curve (constants are the piecewise sRGB coefficients).
 export function srgbToLinear(channel: number): number {
   return channel < 0.04045

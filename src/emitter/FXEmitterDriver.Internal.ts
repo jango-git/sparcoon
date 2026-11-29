@@ -1,4 +1,4 @@
-import type { Material, Mesh, Vector3 } from "three";
+import type { Material, Mesh } from "three";
 import { BufferGeometry, MeshBasicMaterial } from "three";
 
 import type {
@@ -27,6 +27,7 @@ import type { FXTrailHistory } from "../trail/FXTrailHistory.Internal.js";
 import type { FXBirthAges } from "./FXBirthAges.Internal.js";
 import type { FXParticleEventKind } from "./FXEmitter.Internal.js";
 import type { FXLinkedProgram } from "./FXLinkedProgram.Internal.js";
+import type { FXSortEye } from "./FXSimulationFrame.Internal.js";
 
 /**
  * @internal The interface of the JS and GPU simulation backends. `FXEmitter` holds one, chosen once
@@ -100,11 +101,11 @@ export interface FXEmitterDriver {
   endTick(deltaTime: number, transform: FXEmitterTransform): void;
   /**
    * Readies a sorted emitter's particles for drawing, once after each tick: back to front from
-   * `cameraWorldPosition` when given (on the frames its sort fraction picks); the GPU also copies
-   * what its passes wrote since into the textures its material reads. Only an emitter built with
-   * `sort` calls it - a GPU driver built without it has no textures.
+   * `eye` when given (on the frames its sort fraction picks); the GPU also copies what its passes
+   * wrote since into the textures its material reads. Only an emitter built with `sort` calls it -
+   * a GPU driver built without it has no textures.
    */
-  prepareDraw(cameraWorldPosition: Vector3 | undefined): void;
+  prepareDraw(eye: FXSortEye | undefined): void;
   applyBindingValues(values: Readonly<Record<string, number | Float32Array>>): void;
   /** Kills all live particles and rewinds the ring cursor. */
   reset(): void;

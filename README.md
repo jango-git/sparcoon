@@ -214,6 +214,14 @@ effect.getMesh("Shockwave")?.rotateY(Math.PI);
 - Channels excluded from the export in the editor are left alone by the timeline - your code sets
   their values.
 
+### Moving an emitter
+
+An emitter simulates in world space or in its own space, as the editor sets it.
+
+- In world space a particle stays where it was born while you move the emitter, and its trail
+  stays behind.
+- In its own space the particles, their trails and ribbons move, turn and scale with the emitter.
+
 ### Emission
 
 ```ts
@@ -228,7 +236,8 @@ if (sparks) {
 }
 ```
 
-- `origin` sets the birth point and velocity, and rotation and scale come from the emitter.
+- `origin` sets the birth point and velocity in world space, and rotation and scale come from the
+  emitter.
 - Below the `"high"` quality level a burst and a play are thinned (see [Quality](#quality)).
 
 ### Particle births and deaths
@@ -245,10 +254,11 @@ shells?.onParticleEvent("birth", (birth) => playLaunch(birth.position));
   simulates on the CPU if the emitter reacting to it is built at the current quality level.
 - Listeners run after every emitter of the world has ticked: in one frame deaths first, then
   births.
-- A birth is reported at the position its spawn chose, with the velocity of the emitter or of the
-  spawn origin. A death is reported after the particle's last update, with how fast it moved over
-  its last frame.
-- `slot` holds every attribute of the particle. At a birth only what its spawn wrote is set. To let
+- Positions and velocities are reported in world space. A birth is reported at the position its
+  spawn chose, with the velocity of the emitter or of the spawn origin. A death is reported after
+  the particle's last update, with how fast it moved over its last frame, relative to the emitter
+  if it simulates in its own space.
+- `slot` holds every attribute of the particle, in the space the emitter simulates in. At a birth only what its spawn wrote is set. To let
   the particles of your own burst inherit values, pass them in `origin.inherited`. Without it the
   particles get the default values.
 

@@ -2,6 +2,7 @@ import type { Object3D } from "three";
 
 import type { FXObjectMotionTracker } from "../emitter/FXObjectMotion.Internal.js";
 import { sampleObjectMotion } from "../emitter/FXObjectMotionSample.Internal.js";
+import { FX_IDENTITY_MATRIX } from "../miscellaneous/math.js";
 import { fxGetQuality, qualityIndex } from "../quality/FXQuality.js";
 import type { FXDrawInputs } from "./FXDrawInputs.js";
 
@@ -13,7 +14,8 @@ export function createDrawFrame(): FXDrawFrame {
   return {
     time: 0,
     deltaTime: 0,
-    modelMatrix: [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1],
+    modelMatrix: FX_IDENTITY_MATRIX,
+    simulationMatrix: FX_IDENTITY_MATRIX,
     objectVelocity: [0, 0, 0],
     objectAngularVelocity: [0, 0, 0],
     seed: 0,

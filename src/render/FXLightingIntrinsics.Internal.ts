@@ -1,4 +1,8 @@
 import type { FXRenderArtifact } from "../artifact/FXArtifact.js";
+import {
+  type FXSimulationSpaceGLSL,
+  simulationSpaceGLSL,
+} from "./FXSimulationSpaceGLSL.Internal.js";
 
 /**
  * The lighting intrinsics - part of the `fx` cross-repo ABI, like Depth Fade: a lighting node emits
@@ -20,8 +24,9 @@ export type FXLightingIntrinsicName =
   (typeof FX_LIGHTING_INTRINSIC)[keyof typeof FX_LIGHTING_INTRINSIC];
 
 interface FXLightingIntrinsic {
-  /** The color stage's definition: top-level GLSL, after three's light pars chunks. */
-  readonly definition: string;
+  /** The color stage's definition for normals that reach view space through `normalToView`:
+   *  top-level GLSL, after three's light pars chunks. */
+  readonly definition: (normalToView: FXSimulationSpaceGLSL["normalToView"]) => string;
   /** The depth stages' twin: the same signature, the input color back unshaded - depth reads only
    *  its alpha, which every intrinsic passes through. */
   readonly stub: string;
@@ -30,15 +35,20 @@ interface FXLightingIntrinsic {
 /** Every intrinsic's first two parameters. */
 const SHADE_PARAMETERS = ["vec4 diffuseColor", "vec3 worldNormal"];
 
-// The graph authors normals in world space; three's light chain runs in view space, so each
-// intrinsic converts on its first line and view space stays private to this ABI. The locals are the
-// ones the light chunks expect (`normal`, `material`, `reflectedLight`).
-const SHADE_PRELUDE = [
-  "  vec3 normal = normalize( mat3( viewMatrix ) * worldNormal );",
-  "  float specularStrength = 1.0;",
-  "  ReflectedLight reflectedLight = ReflectedLight( vec3( 0.0 ), vec3( 0.0 ), vec3( 0.0 ), vec3( 0.0 ) );",
-  "  #include <lights_lambert_fragment>",
-];
+/**
+ * The graph authors normals in its simulation space (the world, or the emitter's frame); three's
+ * light chain runs in view space, so each intrinsic converts on its first line and view space
+ * stays private to this ABI. The locals are the ones the light chunks expect (`normal`,
+ * `material`, `reflectedLight`).
+ */
+function shadePrelude(normalToView: FXSimulationSpaceGLSL["normalToView"]): string[] {
+  return [
+    `  vec3 normal = normalize( ${normalToView("worldNormal")} );`,
+    "  float specularStrength = 1.0;",
+    "  ReflectedLight reflectedLight = ReflectedLight( vec3( 0.0 ), vec3( 0.0 ), vec3( 0.0 ), vec3( 0.0 ) );",
+    "  #include <lights_lambert_fragment>",
+  ];
+}
 
 /** An intrinsic's GLSL: its function, after any top-level helpers it calls. */
 interface FXShadeSource {
@@ -47,7 +57,7 @@ interface FXShadeSource {
   readonly extraParameters?: readonly string[];
   /** Top-level functions the body calls, defined before it. */
   readonly helpers?: readonly string[];
-  /** The body after {@link SHADE_PRELUDE}, ending in its `return`. */
+  /** The body after {@link shadePrelude}, ending in its `return`. */
   readonly body: readonly string[];
 }
 
@@ -55,13 +65,14 @@ function shadeFunction(source: FXShadeSource): FXLightingIntrinsic {
   const parameters = [...SHADE_PARAMETERS, ...(source.extraParameters ?? [])];
   const signature = `vec4 ${source.name}(${parameters.join(", ")})`;
   return {
-    definition: [
-      ...(source.helpers ?? []),
-      `${signature} {`,
-      ...SHADE_PRELUDE,
-      ...source.body,
-      "}",
-    ].join("\n"),
+    definition: (normalToView) =>
+      [
+        ...(source.helpers ?? []),
+        `${signature} {`,
+        ...shadePrelude(normalToView),
+        ...source.body,
+        "}",
+      ].join("\n"),
     stub: `${signature} { return diffuseColor; }`,
   };
 }
@@ -192,8 +203,9 @@ export function isLitArtifact(render: FXRenderArtifact): boolean {
 /** The color stage's definitions of exactly the intrinsics `render` calls; placed after three's
  *  light pars chunks, before `main`. */
 export function lightingFunctions(render: FXRenderArtifact): string {
+  const { normalToView } = simulationSpaceGLSL(render);
   return listedIntrinsics(render)
-    .map((intrinsic) => intrinsic.definition)
+    .map((intrinsic) => intrinsic.definition(normalToView))
     .join("\n");
 }
 

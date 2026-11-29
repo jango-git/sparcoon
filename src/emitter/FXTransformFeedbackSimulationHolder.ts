@@ -19,6 +19,7 @@ import {
   FX_TRANSFORM_FEEDBACK_OBJECT_VELOCITY_UNIFORM,
   FX_TRANSFORM_FEEDBACK_QUALITY_UNIFORM,
   FX_TRANSFORM_FEEDBACK_RAND_SEED_UNIFORM,
+  FX_TRANSFORM_FEEDBACK_SIMULATION_MATRIX_UNIFORM,
   FX_TRANSFORM_FEEDBACK_SPAWN_ID_BASE_UNIFORM,
   FX_TRANSFORM_FEEDBACK_SPAWN_RANGE_COUNT_UNIFORM,
   FX_TRANSFORM_FEEDBACK_SPAWN_RANGE_START_UNIFORM,
@@ -87,7 +88,14 @@ export class FXTransformFeedbackSimulationHolder {
   private readonly binding: FXProgramBinding<FXKernelProgramBinding>;
   // Filled in place each pass (see setUniforms).
   private readonly drawFrame: { -readonly [K in keyof FXKernelDrawInputs]: FXKernelDrawInputs[K] } =
-    { deltaTime: 0, worldMatrix: [], velocity: [], angularVelocity: [], quality: 0 };
+    {
+      deltaTime: 0,
+      worldMatrix: [],
+      velocity: [],
+      angularVelocity: [],
+      simulationMatrix: [],
+      quality: 0,
+    };
   private readonly compute: FXParticleKernelArtifact["compute"];
   // The inherited values a pass uploads, whole vec4s (see FX_TRANSFORM_FEEDBACK_INHERITED_UNIFORM).
   private inheritedVectors = new Float32Array(4);
@@ -414,6 +422,11 @@ export class FXTransformFeedbackSimulationHolder {
       false,
       emitter.worldMatrix as number[],
     );
+    gl.uniformMatrix4fv(
+      binding.uniformLocations[FX_TRANSFORM_FEEDBACK_SIMULATION_MATRIX_UNIFORM],
+      false,
+      emitter.simulationMatrix as number[],
+    );
     gl.uniform3fv(
       binding.uniformLocations[FX_TRANSFORM_FEEDBACK_OBJECT_VELOCITY_UNIFORM],
       emitter.velocity as number[],
@@ -428,6 +441,7 @@ export class FXTransformFeedbackSimulationHolder {
       frame.worldMatrix = emitter.worldMatrix;
       frame.velocity = emitter.velocity;
       frame.angularVelocity = emitter.angularVelocity;
+      frame.simulationMatrix = emitter.simulationMatrix;
       frame.quality = this.quality;
       this.compute(frame, this.bindings);
     }
@@ -456,6 +470,7 @@ const FIXED_UNIFORM_NAMES: readonly string[] = [
   FX_TRANSFORM_FEEDBACK_MODEL_MATRIX_UNIFORM,
   FX_TRANSFORM_FEEDBACK_OBJECT_VELOCITY_UNIFORM,
   FX_TRANSFORM_FEEDBACK_OBJECT_ANGULAR_VELOCITY_UNIFORM,
+  FX_TRANSFORM_FEEDBACK_SIMULATION_MATRIX_UNIFORM,
   FX_TRANSFORM_FEEDBACK_INHERITED_UNIFORM,
 ];
 
