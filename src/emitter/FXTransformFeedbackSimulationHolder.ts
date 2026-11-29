@@ -17,6 +17,7 @@ import {
   FX_TRANSFORM_FEEDBACK_MODEL_MATRIX_UNIFORM,
   FX_TRANSFORM_FEEDBACK_OBJECT_ANGULAR_VELOCITY_UNIFORM,
   FX_TRANSFORM_FEEDBACK_OBJECT_VELOCITY_UNIFORM,
+  FX_TRANSFORM_FEEDBACK_QUALITY_UNIFORM,
   FX_TRANSFORM_FEEDBACK_RAND_SEED_UNIFORM,
   FX_TRANSFORM_FEEDBACK_SPAWN_ID_BASE_UNIFORM,
   FX_TRANSFORM_FEEDBACK_SPAWN_RANGE_COUNT_UNIFORM,
@@ -69,6 +70,8 @@ const MAX_VERTEX_STRIDE_BYTES = 255;
 export class FXTransformFeedbackSimulationHolder {
   /** The slot this kernel writes; the mesh it simulates must be laid out the same. */
   public readonly slot: FXSlotLayout;
+  /** The quality level its passes simulate at (see `FXDrawInputs.quality`), read by every pass. */
+  public quality = 0;
 
   private readonly gl: WebGL2RenderingContext;
   private readonly programLease: FXContextLease<FXLinkedProgram>;
@@ -84,7 +87,7 @@ export class FXTransformFeedbackSimulationHolder {
   private readonly binding: FXProgramBinding<FXKernelProgramBinding>;
   // Filled in place each pass (see setUniforms).
   private readonly drawFrame: { -readonly [K in keyof FXKernelDrawInputs]: FXKernelDrawInputs[K] } =
-    { deltaTime: 0, worldMatrix: [], velocity: [], angularVelocity: [] };
+    { deltaTime: 0, worldMatrix: [], velocity: [], angularVelocity: [], quality: 0 };
   private readonly compute: FXParticleKernelArtifact["compute"];
   // The inherited values a pass uploads, whole vec4s (see FX_TRANSFORM_FEEDBACK_INHERITED_UNIFORM).
   private inheritedVectors = new Float32Array(4);
@@ -404,6 +407,7 @@ export class FXTransformFeedbackSimulationHolder {
     );
     gl.uniform1i(binding.uniformLocations[FX_TRANSFORM_FEEDBACK_CAPACITY_UNIFORM], capacity);
     gl.uniform1f(binding.uniformLocations[FX_TRANSFORM_FEEDBACK_DELTA_TIME_UNIFORM], deltaTime);
+    gl.uniform1f(binding.uniformLocations[FX_TRANSFORM_FEEDBACK_QUALITY_UNIFORM], this.quality);
     // WebGL reads a plain array as it is: nothing to copy.
     gl.uniformMatrix4fv(
       binding.uniformLocations[FX_TRANSFORM_FEEDBACK_MODEL_MATRIX_UNIFORM],
@@ -424,6 +428,7 @@ export class FXTransformFeedbackSimulationHolder {
       frame.worldMatrix = emitter.worldMatrix;
       frame.velocity = emitter.velocity;
       frame.angularVelocity = emitter.angularVelocity;
+      frame.quality = this.quality;
       this.compute(frame, this.bindings);
     }
     for (const entry of binding.uploads) {
@@ -447,6 +452,7 @@ const FIXED_UNIFORM_NAMES: readonly string[] = [
   FX_TRANSFORM_FEEDBACK_BIRTH_AGES_UNIFORM,
   FX_TRANSFORM_FEEDBACK_CAPACITY_UNIFORM,
   FX_TRANSFORM_FEEDBACK_DELTA_TIME_UNIFORM,
+  FX_TRANSFORM_FEEDBACK_QUALITY_UNIFORM,
   FX_TRANSFORM_FEEDBACK_MODEL_MATRIX_UNIFORM,
   FX_TRANSFORM_FEEDBACK_OBJECT_VELOCITY_UNIFORM,
   FX_TRANSFORM_FEEDBACK_OBJECT_ANGULAR_VELOCITY_UNIFORM,

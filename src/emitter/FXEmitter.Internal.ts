@@ -1,5 +1,6 @@
 import type { Camera } from "three";
 
+import type { FXQualityLevel } from "../quality/FXQuality.js";
 import type { FXUniformValue } from "../render/FXExternalTexture.js";
 
 /**
@@ -61,6 +62,11 @@ export interface FXEmitterOptions {
    * nothing is scheduled and its trail shows nothing older. Without it only `reset` settles it.
    */
   maxLifetime: number;
+  /**
+   * The lowest quality level it is shown at (see `fxSetQuality`). It can be changed later
+   * ({@link FXEmitter.minQuality}). default "low"
+   */
+  minQuality: FXQualityLevel;
 }
 
 /** How an emitter built with {@link FXEmitterOptions.sort} sorts, back to front from its camera
@@ -99,6 +105,11 @@ export interface FXEmitterBurstOptions {
   delay: number;
   /** Spawn from this point instead of the emitter's pose. */
   origin: FXSpawnOrigin;
+  /**
+   * Whether the quality level thins its count (see {@link FXEmitter.burst}). Off for a spawn that
+   * follows the particles of another emitter, whose own births are thinned already. default true
+   */
+  scaleByQuality: boolean;
 }
 
 /**
@@ -135,6 +146,9 @@ export interface FXEmitterPlayOptions {
    * leaves it running. Not with `over: "distance"`.
    */
   origin: FXSpawnOrigin;
+  /** Whether the quality level thins its rate (see {@link FXEmitter.play}), as for a burst
+   *  ({@link FXEmitterBurstOptions.scaleByQuality}). default true */
+  scaleByQuality: boolean;
 }
 
 /**

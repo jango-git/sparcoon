@@ -17,6 +17,7 @@ import {
 } from "../coreLayout.js";
 import { FX_VARIANT_ATTRIBUTE } from "../instancedParticle/FXMeshGeometry.Internal.js";
 import type { GLTypeInfo } from "../instancedParticle/glTypeInfo.js";
+import { fxGetQuality, qualityIndex } from "../quality/FXQuality.js";
 import type { FXPackedAttribute, FXPackedMember } from "./FXAttributePacking.js";
 import { floatGLSLType } from "./FXAttributePacking.js";
 import {
@@ -25,7 +26,7 @@ import {
   cameraDepthFunctions,
   cameraDepthStub,
 } from "./FXCameraDepth.Internal.js";
-import type { FXDrawInputs } from "./FXDrawInputs.js";
+import { FX_DRAW_INPUTS, type FXDrawInputs } from "./FXDrawInputs.js";
 import type { FXExternalTextureBindings } from "./FXExternalTexture.Internal.js";
 import {
   assertExternalTexture,
@@ -465,10 +466,23 @@ export interface FXMaterialSlots {
   readonly angularVelocity: FXFrameVec3Uniform;
   /** The drawn object's seed (`RANDOM_SEED`), declared by the mesh shaders only. */
   readonly seed: FXFrameFloatUniform;
+  /** The quality level it is drawn at (`u_quality`, see `FXDrawInputs.quality`). */
+  readonly quality: FXFrameFloatUniform;
   /** The artifact's non-external uniforms, by name. */
   readonly values: Readonly<Record<string, FXValueSlot<FXUniformValue>>>;
   readonly external: FXExternalTextureBindings;
 }
+
+/**
+ * @internal The declarations of the draw inputs every shader of a material reads as uniforms of its
+ * own (see `FX_DRAW_INPUTS`): all but three's `modelMatrix` and `RANDOM_SEED`, which a particle
+ * defines as its id and a mesh declares itself.
+ */
+export const FX_FRAME_UNIFORM_DECLARATIONS = FX_DRAW_INPUTS.filter(
+  (input) => input.name !== "modelMatrix" && input.name !== "RANDOM_SEED",
+)
+  .map((input) => `uniform ${input.type} ${input.name};`)
+  .join("\n");
 
 /** A fresh slot set for `render`: the clock at 0, at rest, each uniform at its initial value. */
 export function createMaterialSlots(
@@ -488,6 +502,7 @@ export function createMaterialSlots(
     velocity: { value: [0, 0, 0] },
     angularVelocity: { value: [0, 0, 0] },
     seed: { value: 0 },
+    quality: { value: qualityIndex(fxGetQuality()) },
     values,
     external,
   };
@@ -500,6 +515,7 @@ export function bindUniforms(uniforms: Record<string, IUniform>, slots: FXMateri
   uniforms["objectVelocity"] = slots.velocity;
   uniforms["objectAngularVelocity"] = slots.angularVelocity;
   uniforms["RANDOM_SEED"] = slots.seed;
+  uniforms["u_quality"] = slots.quality;
   for (const name in slots.values) {
     uniforms[name] = slots.values[name];
   }
@@ -533,6 +549,7 @@ export function advanceMaterialSlots(
   slots.velocity.value = frame.objectVelocity;
   slots.angularVelocity.value = frame.objectAngularVelocity;
   slots.seed.value = frame.seed;
+  slots.quality.value = frame.quality;
   render.compute?.(frame, slots.values);
 }
 
@@ -767,10 +784,7 @@ export function buildUnlitArtifactMaterial(
     sourceDeclarations,
     ...variantDeclarations(render),
     "varying vec2 p_uv;",
-    "uniform float u_time;",
-    "uniform float u_deltaTime;",
-    "uniform vec3 objectVelocity;",
-    "uniform vec3 objectAngularVelocity;",
+    FX_FRAME_UNIFORM_DECLARATIONS,
     "varying float p_cameraDistance;",
     frame.varyings,
     vertexVaryingDeclarations,
@@ -798,10 +812,7 @@ export function buildUnlitArtifactMaterial(
     FX_FRAGMENT_MODEL_MATRIX,
     FX_CORE_PARTICLE_DEFINES,
     "varying vec2 p_uv;",
-    "uniform float u_time;",
-    "uniform float u_deltaTime;",
-    "uniform vec3 objectVelocity;",
-    "uniform vec3 objectAngularVelocity;",
+    FX_FRAME_UNIFORM_DECLARATIONS,
     "varying float p_cameraDistance;",
     frame.varyings,
     fragmentVaryingDeclarations,
@@ -875,10 +886,7 @@ function buildLitArtifactMaterial(
     sourceDeclarations,
     ...variantDeclarations(render),
     "varying vec2 p_uv;",
-    "uniform float u_time;",
-    "uniform float u_deltaTime;",
-    "uniform vec3 objectVelocity;",
-    "uniform vec3 objectAngularVelocity;",
+    FX_FRAME_UNIFORM_DECLARATIONS,
     "varying float p_cameraDistance;",
     frame.varyings,
     "varying vec3 vViewPosition;",
@@ -912,10 +920,7 @@ function buildLitArtifactMaterial(
     "#define LAMBERT",
     FX_CORE_PARTICLE_DEFINES,
     "varying vec2 p_uv;",
-    "uniform float u_time;",
-    "uniform float u_deltaTime;",
-    "uniform vec3 objectVelocity;",
-    "uniform vec3 objectAngularVelocity;",
+    FX_FRAME_UNIFORM_DECLARATIONS,
     "varying float p_cameraDistance;",
     frame.varyings,
     fragmentVaryingDeclarations,
@@ -1028,10 +1033,7 @@ function buildMeshUnlitArtifactMaterial(
 
   const vertexShader = [
     "varying vec2 p_uv;",
-    "uniform float u_time;",
-    "uniform float u_deltaTime;",
-    "uniform vec3 objectVelocity;",
-    "uniform vec3 objectAngularVelocity;",
+    FX_FRAME_UNIFORM_DECLARATIONS,
     "uniform float RANDOM_SEED;",
     frame.varyings,
     graphVaryings(program),
@@ -1053,10 +1055,7 @@ function buildMeshUnlitArtifactMaterial(
   const fragmentShader = [
     FX_FRAGMENT_MODEL_MATRIX,
     "varying vec2 p_uv;",
-    "uniform float u_time;",
-    "uniform float u_deltaTime;",
-    "uniform vec3 objectVelocity;",
-    "uniform vec3 objectAngularVelocity;",
+    FX_FRAME_UNIFORM_DECLARATIONS,
     "uniform float RANDOM_SEED;",
     frame.varyings,
     graphVaryings(program),
@@ -1110,10 +1109,7 @@ function buildMeshLitArtifactMaterial(
   const vertexShader = [
     "#define LAMBERT",
     "varying vec2 p_uv;",
-    "uniform float u_time;",
-    "uniform float u_deltaTime;",
-    "uniform vec3 objectVelocity;",
-    "uniform vec3 objectAngularVelocity;",
+    FX_FRAME_UNIFORM_DECLARATIONS,
     "uniform float RANDOM_SEED;",
     frame.varyings,
     "varying vec3 vViewPosition;",
@@ -1144,10 +1140,7 @@ function buildMeshLitArtifactMaterial(
     FX_FRAGMENT_MODEL_MATRIX,
     "#define LAMBERT",
     "varying vec2 p_uv;",
-    "uniform float u_time;",
-    "uniform float u_deltaTime;",
-    "uniform vec3 objectVelocity;",
-    "uniform vec3 objectAngularVelocity;",
+    FX_FRAME_UNIFORM_DECLARATIONS,
     "uniform float RANDOM_SEED;",
     frame.varyings,
     graphVaryings(program),
@@ -1254,10 +1247,7 @@ export function buildArtifactDepthMaterial(
     sourceDeclarations,
     ...variantDeclarations(render),
     "varying vec2 p_uv;",
-    "uniform float u_time;",
-    "uniform float u_deltaTime;",
-    "uniform vec3 objectVelocity;",
-    "uniform vec3 objectAngularVelocity;",
+    FX_FRAME_UNIFORM_DECLARATIONS,
     "varying float p_cameraDistance;",
     frame.varyings,
     // High-precision NDC z/w carried to the fragment for the depth pack (mirrors stock depth.glsl.js).
@@ -1283,10 +1273,7 @@ export function buildArtifactDepthMaterial(
     FX_FRAGMENT_MODEL_MATRIX,
     FX_CORE_PARTICLE_DEFINES,
     "varying vec2 p_uv;",
-    "uniform float u_time;",
-    "uniform float u_deltaTime;",
-    "uniform vec3 objectVelocity;",
-    "uniform vec3 objectAngularVelocity;",
+    FX_FRAME_UNIFORM_DECLARATIONS,
     "varying float p_cameraDistance;",
     frame.varyings,
     "varying vec2 vHighPrecisionZW;",
@@ -1345,10 +1332,7 @@ export function buildMeshArtifactDepthMaterial(
 
   const vertexShader = [
     "varying vec2 p_uv;",
-    "uniform float u_time;",
-    "uniform float u_deltaTime;",
-    "uniform vec3 objectVelocity;",
-    "uniform vec3 objectAngularVelocity;",
+    FX_FRAME_UNIFORM_DECLARATIONS,
     "uniform float RANDOM_SEED;",
     frame.varyings,
     "varying vec2 vHighPrecisionZW;",
@@ -1370,10 +1354,7 @@ export function buildMeshArtifactDepthMaterial(
   const fragmentShader = [
     FX_FRAGMENT_MODEL_MATRIX,
     "varying vec2 p_uv;",
-    "uniform float u_time;",
-    "uniform float u_deltaTime;",
-    "uniform vec3 objectVelocity;",
-    "uniform vec3 objectAngularVelocity;",
+    FX_FRAME_UNIFORM_DECLARATIONS,
     "uniform float RANDOM_SEED;",
     frame.varyings,
     "varying vec2 vHighPrecisionZW;",

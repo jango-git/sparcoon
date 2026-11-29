@@ -35,6 +35,7 @@ export {
 export type {
   FXParticleEventSource,
   FXSpawnAction,
+  FXSpawnActionOptions,
   FXSpawnTarget,
 } from "../effect/FXSpawnAction.js";
 export { connectReaction, fireSpawnAction } from "../effect/FXSpawnAction.js";

@@ -9,20 +9,30 @@ on the minor it was built for - after such an update, re-export every effect.
 
 ### Added
 
-- An emitter draws several meshes, each particle one of them, in one draw call. A particle takes a
-  mesh by the weights set in the editor, or the one its graph computes. An effect asks for every
-  mesh by its name. See [Mesh variants](README.md#mesh-variants).
+- Quality levels: `fxSetQuality("low" | "medium" | "high")` sets one level for every effect, the
+  game picks it for the device. Below `"high"` bursts and plays spawn fewer particles and sorts run
+  less often, and at `"low"` nothing casts a shadow. An emitter or mesh shown only from a higher
+  level is hidden, and an effect created below that level does not build it. Nothing recompiles
+  when the level changes. See [Quality](README.md#quality). Export your effects again.
+- `burst` and `play` take `scaleByQuality: false` for a spawn that follows the particles of
+  another emitter, which the level has thinned already.
+- An emitter draws several meshes, each particle one of them, in one draw call. An effect asks for
+  every mesh by its name. See [Mesh variants](README.md#mesh-variants).
 - Particles can sample the surface of a mesh of your scene, a skinned one in the pose three last
-  rendered it in, in the world, where three draws it, with the surface's velocity there, so a
-  newborn leaves it with its motion. An effect takes the `Mesh` or `SkinnedMesh` among its assets,
-  and `FXEmitter.fromArtifacts` takes it in `meshes`. The runtime keeps the previous pose only for
-  an effect that reads the velocity. See [Meshes of the scene](README.md#meshes-of-the-scene).
+  rendered it in, in the world, where three draws it, with the surface's velocity there. An effect
+  takes the `Mesh` or `SkinnedMesh` among its assets, and `FXEmitter.fromArtifacts` takes it in
+  `meshes`. See [Meshes of the scene](README.md#meshes-of-the-scene).
 
 ### Fixed
 
-- An emitter frees the primitive its particles are drawn with (and the plane standing in for a
-  missing mesh) when it is destroyed or its render is replaced, and an effect frees the plane
-  standing in for a missing mesh of its meshes. Both were kept before.
+- An emitter with nothing to draw, settled or below its quality level, sends no draw call for its
+  particles, trail and ribbon, the shadow pass included. Each one cost a draw call every frame
+  before.
+- A destroyed emitter or effect frees the GPU buffers of the particle primitive and of the plane
+  standing in for a missing mesh. They were kept before.
+- An effect whose constructor throws leaves nothing in the world. A missing or unreadable asset
+  throws before any emitter is built, and the error names the emitter. Before, the emitters built
+  ahead of the failing one stayed in the world and kept their GPU resources.
 
 ## 0.26.0 - 2026-11-26
 
@@ -49,10 +59,9 @@ on the minor it was built for - after such an update, re-export every effect.
 
 ### Changed
 
-- The CPU simulation repeats itself. Its random draws hash the particle's id and a seed that every
-  update advances, where an exported effect called `Math.random`. An effect played with the same
-  frame times spawns the same particles on every run, so its CPU path can be compared against
-  screenshots. The GPU simulation already did so. Export your effects again.
+- The CPU simulation repeats itself, as the GPU simulation already did. A newly built effect played
+  with the same frame times spawns the same particles, so its CPU path can be compared against
+  screenshots. A replay of the same instance spawns other particles. Export your effects again.
 
 ### Fixed
 
@@ -110,17 +119,11 @@ on the minor it was built for - after such an update, re-export every effect.
 ### Added
 
 - An emitter can draw a ribbon, a band through its particles in the order they were born, on both
-  backends. Each particle joins the one born right after it, so a ribbon follows one stream of
-  births. Along the ribbon `p_uv.x` is each point's age over its lifetime, or repeats every given
-  number of particles. With `head`, while a play emits from the emitter's pose, the ribbon reaches
-  from its newest particle to the particle a birth would seed now, computed by the behavior's spawn
-  every tick. A ribbon is skipped with a warning past the GPU's limits, as a trail is.
+  backends. A ribbon is skipped with a warning past the GPU's limits, as a trail is.
 - An emitter can simulate its particles without drawing them, for an emitter shown only by its trail
   or ribbon.
-- GPU-simulated emitters sort their particles back to front. The simulation keeps the particles in
-  place, and on every frame they change they are copied into a texture the material reads, in an
-  order a sort keeps on the GPU. A sort compares every slot with every other in one draw, so its
-  cost grows with the square of the capacity.
+- GPU-simulated emitters sort their particles back to front. The cost of a sort grows with the
+  square of the capacity.
 - A behavior can sample a 3D texture, such as an SDF, on both backends. An effect takes it among
   its assets and `FXEmitter.fromArtifacts` in `volumes`, as an R8 `Data3DTexture` whose texels
   stay in `image.data`. The GPU simulation uploads its own copy of each, filtered linearly.
@@ -163,22 +166,15 @@ on the minor it was built for - after such an update, re-export every effect.
 ### Added
 
 - **Birth reactions**: an emitter can spawn at every birth of another emitter's particles, the same
-  way it spawns at their deaths - a burst or a finite play from where the particle was born, with
-  attribute inheritance. Its births land one frame after the particle's. As with deaths, the
-  source runs on the CPU whatever its GPU setting.
+  way it spawns at their deaths. As with deaths, the source runs on the CPU whatever its GPU
+  setting.
 - `FXEmitter.onParticleEvent("birth", listener)` reports each particle born alive, where its spawn
   placed it and with the velocity of the pose it was born from. Births of `prewarm` are not
   reported.
-- The `"octagon"` geometry primitive: the `"plane"` quad with its corners cut, 83% of its area,
-  textured the same way. For a large sprite whose texture is empty in the corners it draws the
-  same picture with fewer pixels.
+- The `"octagon"` geometry primitive: the `"plane"` quad with its corners cut.
 - **Random points on a mesh surface**, in the spawn and the update, on the CPU and the GPU. The
-  editor's Random Mesh Point node draws a point on a mesh evenly by area, with the mesh's normal
-  there, interpolated between the normals of the triangle's vertices (the triangle's own normal if
-  the geometry has no normals). The effect takes the mesh as a `BufferGeometry` in its assets under
-  the mesh asset's name and requires it, so a missing one throws when the effect is built. The
-  runtime reads a geometry when the first emitter sampling it is built, and again for an emitter
-  built after the geometry's attributes changed.
+  effect takes the mesh as a `BufferGeometry` in its assets under the mesh asset's name and
+  requires it, so a missing one throws when the effect is built.
 
 ### Changed
 
@@ -209,11 +205,9 @@ Effects exported for 0.20.0 play as they are.
 - **Inheritance on death reactions**: the particles a reaction spawns can take values from the
   particle whose death spawned them - any attribute its emitter writes (color, size, a seed...),
   matched by name and exact type, or its id or lifetime - authored with the editor's Inherited
-  Attribute node. A birth no death spawned reads the node's default. On the GPU path a reaction's
-  births cost nothing extra: they already spawn in a pass of their own.
-- **Hash on VFX meshes**: a VFX mesh seeds the editor's Hash node by a seed of its own, the same
-  every frame and another for every mesh built - so two copies of one effect, or two meshes of it,
-  draw different randoms. Particles still seed by their id.
+  Attribute node. A birth no death spawned reads the node's default.
+- **Hash on VFX meshes**: by default two copies of one effect, or two meshes of it, draw different
+  randoms.
 - `FXParticleDeath.slot`: the dying particle's whole slot, laid out as `FXEmitter.particleSlot`.
 - `FXSpawnOrigin.inherited`: what the births of a burst or play at an origin inherit, as many floats
   as `FXEmitter.inheritDefaults`.
@@ -240,11 +234,8 @@ Effects exported for 0.20.0 play as they are.
 
 ### Added
 
-- **Shadow Threshold** on the editor's Surface sink: a shadow-casting effect's shadow keeps the
-  fragments whose alpha reaches it, so it moves where the shadow ends - shrinking a soft sprite's
-  shadow to its dense core, or widening it - without touching the visible effect. It works in every
-  render mode, opaque included; left unwired, the shadow ends where the visible surface does, as
-  before.
+- **Shadow Threshold**: a shadow is cut by an alpha threshold of its own, apart from the visible
+  surface.
 
 ### Changed
 
@@ -265,10 +256,9 @@ Effects exported for 0.20.0 play as they are.
 
 - **Breaking:** re-export every effect.
 - A play spreads each frame's particles along the way its emitter came during that frame, instead
-  of spawning them in one clump where the emitter stands at the frame's end: smoke behind a fast
-  car or sparks behind a flying object leave an even stream, and a dense play no longer pulses with
-  the frame rate. It costs no extra simulation pass. Bursts are unchanged, and so is a play's first
-  frame, so an emitter moved into place and started does not smear from where it stood before.
+  of spawning them in one clump where the emitter stands at the frame's end, and a dense play no
+  longer pulses with the frame rate. Bursts, plays from a spawn origin and a play's first frame are
+  unchanged, so an emitter moved into place and started does not smear from where it stood before.
 
 ## 0.17.0 - 2026-11-12
 
@@ -289,7 +279,7 @@ Effects exported for 0.20.0 play as they are.
 - Values that are the same for a whole draw or simulation pass (the clock, the pose, the object's
   motion, parameters) are computed once per frame on the CPU instead of per vertex, fragment or
   particle.
-- A GPU simulation pass does no string lookups and copies no pose arrays.
+- A GPU simulation pass takes less CPU time.
 - A trail no longer recomputes its parents' world matrices every frame.
 
 ## 0.16.0 - 2026-11-11
@@ -416,8 +406,7 @@ Effects exported for 0.20.0 play as they are.
 
 ### Changed
 
-- More effects fit the device's limits: GPU simulation captures every particle property in one
-  buffer, and properties only the vertex stage reads take no varyings.
+- More effects fit the device's limits.
 
 ## 0.9.4 - 2026-11-06
 

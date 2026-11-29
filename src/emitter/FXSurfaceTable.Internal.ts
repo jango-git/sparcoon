@@ -66,11 +66,16 @@ const SKINNED: FXSurfaceTableKind = {
 };
 
 /**
- * @internal The surface table of `geometry`, the asset `name`.
+ * @internal The surface table of `geometry`, the asset `name`. `subject` names the caller in an
+ * error.
  * @throws When it has no positions or no area.
  */
-export function meshSurfaceOf(geometry: BufferGeometry, name: string): FXSurfaceTable {
-  return surfaceTableOf(geometry, name, PLAIN);
+export function meshSurfaceOf(
+  geometry: BufferGeometry,
+  name: string,
+  subject: string,
+): FXSurfaceTable {
+  return surfaceTableOf(geometry, name, PLAIN, subject);
 }
 
 /**
@@ -78,13 +83,13 @@ export function meshSurfaceOf(geometry: BufferGeometry, name: string): FXSurface
  * @throws When it is a skinned mesh, which three draws where its bones put it, not where its world
  *   matrix does (see `skinnedSurfaceOf`), or its geometry cannot be read (see `meshSurfaceOf`).
  */
-export function objectSurfaceOf(mesh: Mesh, name: string): FXObjectSurface {
+export function objectSurfaceOf(mesh: Mesh, name: string, subject: string): FXObjectSurface {
   if ((mesh as Partial<SkinnedMesh>).isSkinnedMesh === true) {
     throw new Error(
-      `FXEmitter.fromArtifacts: mesh "${name}" is a skinned mesh, which the effect samples as a mesh without a skin`,
+      `${subject}: mesh "${name}" is a skinned mesh, which the effect samples as a mesh without a skin`,
     );
   }
-  return { table: surfaceTableOf(mesh.geometry, name, PLAIN), mesh };
+  return { table: surfaceTableOf(mesh.geometry, name, PLAIN, subject), mesh };
 }
 
 /**
@@ -92,7 +97,11 @@ export function objectSurfaceOf(mesh: Mesh, name: string): FXObjectSurface {
  * @throws When it is no skinned mesh or has no skeleton bones, or its geometry cannot be read (see
  *   `meshSurfaceOf`) or has no `skinIndex` and `skinWeight`.
  */
-export function skinnedSurfaceOf(mesh: Mesh, name: string): FXObjectSurface<SkinnedMesh> {
+export function skinnedSurfaceOf(
+  mesh: Mesh,
+  name: string,
+  subject: string,
+): FXObjectSurface<SkinnedMesh> {
   const skinned = mesh as Partial<SkinnedMesh>;
 
   if (
@@ -100,17 +109,19 @@ export function skinnedSurfaceOf(mesh: Mesh, name: string): FXObjectSurface<Skin
     skinned.skeleton === undefined ||
     skinned.skeleton.bones.length === 0
   ) {
-    throw new Error(
-      `FXEmitter.fromArtifacts: mesh "${name}" is no skinned mesh with skeleton bones`,
-    );
+    throw new Error(`${subject}: mesh "${name}" is no skinned mesh with skeleton bones`);
   }
-  return { table: surfaceTableOf(mesh.geometry, name, SKINNED), mesh: mesh as SkinnedMesh };
+  return {
+    table: surfaceTableOf(mesh.geometry, name, SKINNED, subject),
+    mesh: mesh as SkinnedMesh,
+  };
 }
 
 function surfaceTableOf(
   geometry: BufferGeometry,
   name: string,
   kind: FXSurfaceTableKind,
+  subject: string,
 ): FXSurfaceTable {
   const versions = [
     versionOf(geometry.getIndex()),
@@ -122,7 +133,7 @@ function surfaceTableOf(
   if (known?.versions === versions) {
     return known.table;
   }
-  const table = buildSurfaceTable(geometry, name, kind);
+  const table = buildSurfaceTable(geometry, name, kind, subject);
   kind.tables.set(geometry, { versions, table });
   return table;
 }
@@ -144,9 +155,10 @@ function buildSurfaceTable(
   geometry: BufferGeometry,
   name: string,
   kind: FXSurfaceTableKind,
+  subject: string,
 ): FXSurfaceTable {
   const fail = (reason: string): never => {
-    throw new Error(`FXEmitter.fromArtifacts: geometry "${name}" ${reason}`);
+    throw new Error(`${subject}: geometry "${name}" ${reason}`);
   };
   const position = geometry.getAttribute("position") as FXVertexAttribute | undefined;
   if (position === undefined) {

@@ -52,7 +52,7 @@ const FOUR = triangles([
 
 describe("meshSurfaceOf", () => {
   it("picks each triangle in proportion to its area", () => {
-    const { data } = meshSurfaceOf(FOUR, "four");
+    const { data } = meshSurfaceOf(FOUR, "four", "test");
     expect(data[0]).toBe(4);
     const chances = pickChances(data);
     [1 / 8, 2 / 8, 3 / 8, 2 / 8].forEach((expected, i) => {
@@ -66,14 +66,14 @@ describe("meshSurfaceOf", () => {
       [0, 1, 2, 2, 1, 3],
       [0, 0, 1, 0, 0, 1, 0, 0, 1, 1, 0, 0],
     );
-    const { data, texels } = meshSurfaceOf(geometry, "quad");
+    const { data, texels } = meshSurfaceOf(geometry, "quad", "test");
     expect(texels).toBe(FX_SURFACE_HEADER_TEXELS + 2 * FX_SURFACE_TEXELS_PER_TRIANGLE);
     expect(texel(data, 1, FX_SURFACE_VERTEX_A).slice(0, 3)).toEqual([0, 1, 0]);
     expect(texel(data, 1, FX_SURFACE_NORMAL_A + 2).slice(0, 3)).toEqual([1, 0, 0]);
   });
 
   it("gives a geometry without normals each triangle's own", () => {
-    const { data } = meshSurfaceOf(FOUR, "four");
+    const { data } = meshSurfaceOf(FOUR, "four", "test");
     for (let corner = 0; corner < 3; corner += 1) {
       expect(texel(data, 0, FX_SURFACE_NORMAL_A + corner).slice(0, 3)).toEqual([0, 0, 1]);
     }
@@ -81,10 +81,10 @@ describe("meshSurfaceOf", () => {
 
   it("builds a geometry's table once, and anew after its positions change", () => {
     const geometry = triangles([0, 0, 0, 1, 0, 0, 0, 1, 0]);
-    const first = meshSurfaceOf(geometry, "g");
-    expect(meshSurfaceOf(geometry, "g")).toBe(first);
+    const first = meshSurfaceOf(geometry, "g", "test");
+    expect(meshSurfaceOf(geometry, "g", "test")).toBe(first);
     geometry.getAttribute("position").needsUpdate = true;
-    expect(meshSurfaceOf(geometry, "g")).not.toBe(first);
+    expect(meshSurfaceOf(geometry, "g", "test")).not.toBe(first);
   });
 
   it("requires the geometry, and an area on it", () => {
@@ -92,9 +92,10 @@ describe("meshSurfaceOf", () => {
       kernelResourcesOf(
         { meshSurfaces: { b: "missing" } },
         { geometries: {}, meshes: {}, volumes: {} },
+        "test",
       ),
     ).toThrow(/no geometry "missing"/);
     const flat = triangles([0, 0, 0, 1, 0, 0, 2, 0, 0]);
-    expect(() => meshSurfaceOf(flat, "flat")).toThrow(/no area/);
+    expect(() => meshSurfaceOf(flat, "flat", "test")).toThrow(/no area/);
   });
 });

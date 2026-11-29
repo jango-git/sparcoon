@@ -12,6 +12,7 @@ import type { FXRenderArtifact } from "../../src/artifact/FXArtifact";
 import { FX_CORE_LIFECYCLE, FX_CORE_LIFECYCLE_STRIDE, FX_LIFETIME } from "../../src/coreLayout";
 import type {
   FXEffectEmitterSpec,
+  FXEffectMeshSpec,
   FXEffectReaction,
   FXEffectSpec,
 } from "../../src/effect/FXEffectSpec";
@@ -19,7 +20,12 @@ import type { FXParticleEventKind } from "../../src/emitter/FXEmitter.Internal";
 import { buildPrimitiveGeometry } from "../../src/instancedParticle/primitiveGeometry";
 import { FXWorld } from "../../src/world/FXWorld";
 import { behaviorArtifact, renderForBothTargets, unlitArtifact } from "../helpers/artifacts";
-import { effectSpec, emitterSpec as baseEmitterSpec, TestEffect } from "../helpers/effectSpecs";
+import {
+  effectSpec,
+  emitterSpec as baseEmitterSpec,
+  meshSpec,
+  TestEffect,
+} from "../helpers/effectSpecs";
 import {
   bindingValue,
   emitterUniform,
@@ -388,6 +394,33 @@ describe("FXEffect emitter construction", () => {
           },
         ),
     ).not.toThrow();
+  });
+
+  it("builds nothing when a later emitter lacks an asset, naming that emitter", () => {
+    const world = newWorld();
+    const behavior = { ...behaviorArtifact({ lifetime: 100 }), volumes: { b_volume: "field" } };
+    expect(
+      () =>
+        new TestEffect(
+          effectSpec({ emitters: [emitterSpec("first"), emitterSpec("second", { behavior })] }),
+          { world },
+        ),
+    ).toThrow(/FXEffect: emitter "second": no 3D texture "field"/);
+    expect(registeredObjectCount(world)).toBe(0);
+  });
+
+  it("destroys what it built when building throws", () => {
+    const world = newWorld();
+    const broken = meshSpec("broken", {
+      minQuality: "bogus" as unknown as FXEffectMeshSpec["minQuality"],
+    });
+    expect(
+      () =>
+        new TestEffect(effectSpec({ emitters: [emitterSpec("first")], meshes: [broken] }), {
+          world,
+        }),
+    ).toThrow(/minQuality/);
+    expect(registeredObjectCount(world)).toBe(0);
   });
 });
 

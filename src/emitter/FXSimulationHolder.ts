@@ -18,6 +18,8 @@ import { FXObjectPoses } from "./FXObjectPose.Internal.js";
 export class FXSimulationHolder {
   /** The particle slot the artifact's kernels index, by the mesh's property keys. */
   public readonly slot: FXSlotLayout;
+  /** The quality level the kernels simulate at (see `FXDrawInputs.quality`), read by every call. */
+  public quality = 0;
 
   // This emitter's own live bindings - never the shared artifact's.
   private readonly bindings: Record<string, FXValueSlot<number | Float32Array>>;
@@ -66,17 +68,26 @@ export class FXSimulationHolder {
     emitter: FXEmitterTransform,
     inherited: Float32Array,
   ): void {
-    this.artifact.spawn?.(slots, begin, count, this.seed, this.bindings, emitter, inherited);
+    this.artifact.spawn?.(
+      slots,
+      begin,
+      count,
+      this.seed,
+      this.bindings,
+      emitter,
+      inherited,
+      this.quality,
+    );
   }
 
   public update(
     slots: Float32Array,
     count: number,
     deltaTime: number,
-    emitter?: FXEmitterTransform,
+    emitter: FXEmitterTransform,
   ): void {
     this.seed = (this.seed + 1) >>> 0;
-    this.artifact.update(slots, count, deltaTime, this.seed, this.bindings, emitter);
+    this.artifact.update(slots, count, deltaTime, this.seed, this.bindings, emitter, this.quality);
   }
 
   /**

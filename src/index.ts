@@ -37,6 +37,7 @@ export {
   FX_TRANSFORM_FEEDBACK_MODEL_MATRIX_UNIFORM,
   FX_TRANSFORM_FEEDBACK_OBJECT_ANGULAR_VELOCITY_UNIFORM,
   FX_TRANSFORM_FEEDBACK_OBJECT_VELOCITY_UNIFORM,
+  FX_TRANSFORM_FEEDBACK_QUALITY_UNIFORM,
   FX_TRANSFORM_FEEDBACK_RAND_SEED_UNIFORM,
   FX_TRANSFORM_FEEDBACK_SCENE_DEPTH_FRAME_UNIFORM,
   FX_TRANSFORM_FEEDBACK_SCENE_DEPTH_UNIFORM,
@@ -131,6 +132,11 @@ export { fxDataTexture } from "./miscellaneous/texture/fxDataTexture.js";
 // The tick domain: an effect joins one on construction; a single FXWorld.update per frame drives
 // every effect's timeline and the shared particle pool.
 export { FXWorld } from "./world/FXWorld.js";
+
+// The quality level every effect plays at: thinner spawns, rarer sorts, no shadows at "low", and
+// the emitters and meshes shown only from a higher level not built.
+export type { FXQualityLevel } from "./quality/FXQuality.js";
+export { FX_QUALITY_LEVELS, fxGetQuality, fxSetQuality } from "./quality/FXQuality.js";
 
 // External textures: a slot binds a whole Texture or a region (a window) of one; fxAtlasRegion builds
 // the region of a packed atlas sprite from its frame values (parsing the atlas file is the app's job).

@@ -106,7 +106,7 @@ const STATE = FX_OBJECT_STATE * FX_SURFACE_TEXEL_FLOATS;
 
 describe("object surface tables", () => {
   it("writes a skinned mesh's bone indices and weights after its vertices and normals", () => {
-    const { table } = skinnedSurfaceOf(arm(), "arm");
+    const { table } = skinnedSurfaceOf(arm(), "arm", "test");
     expect(table.texels).toBe(FX_SURFACE_HEADER_TEXELS + FX_SKINNED_SURFACE_TEXELS_PER_TRIANGLE);
     expect(texel(table.data, FX_SURFACE_VERTEX_A + 1).slice(0, 3)).toEqual([1, 0, 0]);
     expect(texel(table.data, FX_SURFACE_SKIN_INDEX_A + 1)).toEqual([1, 0, 0, 0]);
@@ -114,7 +114,7 @@ describe("object surface tables", () => {
   });
 
   it("reads a mesh's table as a shape's, unplaced", () => {
-    const { table } = objectSurfaceOf(rock(), "rock");
+    const { table } = objectSurfaceOf(rock(), "rock", "test");
     expect(table.texels).toBe(FX_SURFACE_HEADER_TEXELS + FX_SURFACE_TEXELS_PER_TRIANGLE);
     expect(texel(table.data, FX_SURFACE_VERTEX_A + 1).slice(0, 3)).toEqual([1, 0, 0]);
   });
@@ -124,12 +124,15 @@ describe("object surface tables", () => {
       kernelResourcesOf(
         { objectSurfaces: { s: "missing" } },
         { geometries: {}, meshes: {}, volumes: {} },
+        "test",
       ),
     ).toThrow(/no mesh "missing"/);
-    expect(() => skinnedSurfaceOf(rock(), "r")).toThrow(/no skinned mesh/);
-    expect(() => objectSurfaceOf(arm(), "a")).toThrow(/is a skinned mesh/);
-    expect(() => skinnedSurfaceOf(new SkinnedMesh(triangle(true)), "u")).toThrow(/no skinned mesh/);
-    expect(() => skinnedSurfaceOf(arm(false), "a")).toThrow(/skinIndex/);
+    expect(() => skinnedSurfaceOf(rock(), "r", "test")).toThrow(/no skinned mesh/);
+    expect(() => objectSurfaceOf(arm(), "a", "test")).toThrow(/is a skinned mesh/);
+    expect(() => skinnedSurfaceOf(new SkinnedMesh(triangle(true)), "u", "test")).toThrow(
+      /no skinned mesh/,
+    );
+    expect(() => skinnedSurfaceOf(arm(false), "a", "test")).toThrow(/skinIndex/);
   });
 });
 

@@ -181,6 +181,10 @@ export class FXJSEmitterDriver implements FXEmitterDriver {
     this.simulation.advance(deltaTime);
   }
 
+  public setQuality(quality: number): void {
+    this.simulation.quality = quality;
+  }
+
   public beginTick(deltaTime: number, transform: FXEmitterTransform): void {
     const slotCount = this.mesh.instanceCount;
     // Nothing alive (or nothing ever born): see the class doc.

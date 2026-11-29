@@ -56,6 +56,8 @@ export interface FXInheritLayout {
  *  pose and motion in it ({@link FXParticleKernelArtifact.compute}). */
 export interface FXKernelDrawInputs extends FXEmitterTransform {
   readonly deltaTime: number;
+  /** The quality level it simulates at, as `FXDrawInputs.quality`. */
+  readonly quality: number;
 }
 
 /**
@@ -311,7 +313,8 @@ export interface FXBehaviorArtifact extends FXKernelResourceNames {
    *  long before the end of its tick, it spawns from where the emitter stood then - `worldMatrix`
    *  with its translation moved back along `velocity` by that age. `inherited` is the one
    *  {@link inherit} layout's values every newborn of the call shares. `seed` is the one
-   *  {@link update} gets: the spawn's random draws hash it (`fxRandom`). */
+   *  {@link update} gets: the spawn's random draws hash it (`fxRandom`). `quality` is the level
+   *  it simulates at, as `FXDrawInputs.quality`. */
   spawn?(
     slots: Float32Array,
     start: number,
@@ -320,6 +323,7 @@ export interface FXBehaviorArtifact extends FXKernelResourceNames {
     bindings: Record<string, FXValueSlot<number | Float32Array>>,
     emitter: FXEmitterTransform,
     inherited: Float32Array,
+    quality: number,
   ): void;
   /**
    * Gets every slot `[0, count)`, dead ones too (`age >= lifetime`, including never-born slots
@@ -334,6 +338,8 @@ export interface FXBehaviorArtifact extends FXKernelResourceNames {
    * `seed` is another number every update, the same for every run of the simulation: the kernel's
    * random draws hash it with the particle's id (`fxRandom`), so they differ from tick to tick
    * and repeat from run to run.
+   *
+   * `quality` is the level it simulates at, as `FXDrawInputs.quality`.
    */
   update(
     slots: Float32Array,
@@ -341,7 +347,8 @@ export interface FXBehaviorArtifact extends FXKernelResourceNames {
     deltaTime: number,
     seed: number,
     bindings: Record<string, FXValueSlot<number | Float32Array>>,
-    emitter?: FXEmitterTransform,
+    emitter: FXEmitterTransform,
+    quality: number,
   ): void;
 }
 

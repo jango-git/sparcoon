@@ -177,6 +177,10 @@ export class FXGPUEmitterDriver implements FXEmitterDriver {
     this.simulation.advance(deltaTime);
   }
 
+  public setQuality(quality: number): void {
+    this.simulation.quality = quality;
+  }
+
   public beginTick(): void {
     this.ticking = true;
   }

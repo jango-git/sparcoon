@@ -3,7 +3,6 @@ import {
   type Camera,
   type Data3DTexture,
   Group,
-  type Material,
   Mesh,
   type Object3D,
   type WebGLRenderer,
@@ -11,29 +10,21 @@ import {
 
 import type {
   FXBehaviorArtifact,
-  FXGeometryLease,
   FXRenderArtifact,
   FXRenderArtifactsByGLSLTier,
 } from "../artifact/FXArtifact.js";
 import { ownValue } from "../artifact/FXValueSlots.Internal.js";
 import type { FXEmitterSortOptions } from "../emitter/FXEmitter.Internal.js";
 import { asParticleEventKind } from "../emitter/FXEmitter.Internal.js";
-import { cameraUseOf, FXEmitter } from "../emitter/FXEmitter.js";
+import { cameraUseOf, FXEmitter, type FXPreparedEmitter } from "../emitter/FXEmitter.js";
 import type { FXAppAssets } from "../emitter/FXFromArtifactsOptions.js";
 import { assertValidInheritCopies } from "../emitter/FXInheritance.js";
 import { whenProgramsSettle } from "../emitter/FXLinkedProgram.Internal.js";
-import { FXObjectMotionTracker } from "../emitter/FXObjectMotion.Internal.js";
 import { particleSlotLayout } from "../instancedParticle/FXParticleSlot.js";
-import { acquireGeometrySource } from "../instancedParticle/primitiveGeometry.js";
 import { warnInDevelopment } from "../miscellaneous/asserts.js";
-import {
-  createDrawFrame,
-  fillObjectDrawFrame,
-  type FXDrawFrame,
-  nextObjectSeed,
-} from "../render/FXDrawFrame.Internal.js";
+import { fxGetQuality, type FXQualityLevel, qualityReaches } from "../quality/FXQuality.js";
 import type { FXExternalTexture } from "../render/FXExternalTexture.js";
-import { FXMeshMaterial } from "../render/FXMeshMaterial.js";
+import { FXMesh } from "../render/FXMesh.js";
 import { compilePrograms } from "../render/FXProgramCompile.Internal.js";
 import { FX_STRIP_KINDS, type FXStripKind, type FXStripOptions } from "../strip/FXStripOptions.js";
 import { FXWorld } from "../world/FXWorld.js";
@@ -47,6 +38,7 @@ import {
 import type {
   FXEffectEmitterSpec,
   FXEffectEventMap,
+  FXEffectMeshSpec,
   FXEffectOptions,
   FXEffectPlayOptions,
   FXEffectSpec,
@@ -257,6 +249,31 @@ function checkRendererOnFirstDraw(effect: Object3D): void {
   }
 }
 
+/** An emitter of the effect as built: its spec, its runtime emitter, the render artifacts its
+ *  parameters reach (its particles', trail's and ribbon's, each when it has one), and the
+ *  parameters its tracks drive now. */
+interface FXEffectEmitterEntry {
+  readonly specification: FXEffectEmitterSpec;
+  readonly emitter: FXEmitter;
+  readonly renders: readonly FXRenderArtifact[];
+  readonly driven: Set<string>;
+}
+
+/** An emitter of the effect as prepared, before it is built: what {@link FXEffectEmitterEntry}
+ *  takes from it. */
+interface FXPreparedEffectEmitter {
+  readonly emitter: FXPreparedEmitter;
+  readonly renders: readonly FXRenderArtifact[];
+}
+
+/** A VFX mesh of the effect as built, as {@link FXEffectEmitterEntry} for an emitter. */
+interface FXEffectMeshEntry {
+  readonly specification: FXEffectMeshSpec;
+  readonly mesh: FXMesh;
+  readonly render: FXRenderArtifact;
+  readonly driven: Set<string>;
+}
+
 /**
  * A `Group` that builds every emitter and VFX mesh of an exported project and drives the shared
  * timeline. Add it to the scene, call `play()` and `update(deltaSeconds)`. A lit effect needs a
@@ -265,37 +282,24 @@ function checkRendererOnFirstDraw(effect: Object3D): void {
  * Burst and play events fire across the swept interval, and transform tracks are sampled at
  * continuous time while playing, so a pose that held still between two frames does not read as no
  * motion and then a jump. Value tracks are stepped onto the `fps` grid.
+ *
+ * An emitter or mesh shown only from a quality level above the one set when the effect is created
+ * (`minQuality`, see `fxSetQuality`) is not built: {@link getEmitter} and {@link getMesh} do not
+ * find it, and its reactions are not connected.
  */
 export abstract class FXEffect extends Group<FXEffectEventMap> {
   private readonly specification: FXEffectSpec;
   private readonly world: FXWorld;
-  private readonly emitters: FXEmitter[] = [];
-  // The render artifacts resolved (by render target) from each emitter/mesh spec's
-  // FXRenderArtifactsByGLSLTier - parallel to `emitters`/`meshes`, read by the parameter-drive path
-  // instead of re-resolving the spec's map on every call. An emitter has its particles' artifact,
-  // its trail's and its ribbon's, each when it has one; a mesh has one.
-  private readonly emitterRenders: FXRenderArtifact[][] = [];
-  private readonly meshRenders: FXRenderArtifact[] = [];
-  private readonly meshMaterials: FXMeshMaterial[] = [];
-  private readonly meshes: Mesh[] = [];
-  /** Each mesh's geometry, parallel to `meshes`. */
-  private readonly meshGeometries: FXGeometryLease[] = [];
-  // World-space velocity/angular-velocity tracker per mesh, parallel to `meshes`.
-  private readonly meshMotionTrackers: FXObjectMotionTracker[] = [];
-  // Each mesh's own seed (see FXDrawInputs.seed), taken as it is built.
-  private readonly meshSeeds: number[] = [];
-  private readonly emitterDriven: Set<string>[] = [];
-  private readonly meshDriven: Set<string>[] = [];
-  // Name -> index, for the live-update API (getEmitter/getMesh/setEmitterParam/setMeshParam). A
-  // name the editor duplicated across entities resolves to the last one built (Map.set overwrites).
-  private readonly emitterIndexByName = new Map<string, number>();
-  private readonly meshIndexByName = new Map<string, number>();
+  private readonly emitters: FXEffectEmitterEntry[] = [];
+  private readonly meshes: FXEffectMeshEntry[] = [];
+  // By name, for the live-update API (getEmitter/getMesh/setEmitterParam/setMeshParam). A name the
+  // editor duplicated across entities resolves to the last one built (Map.set overwrites).
+  private readonly emitterByName = new Map<string, FXEffectEmitterEntry>();
+  private readonly meshByName = new Map<string, FXEffectMeshEntry>();
   private time = 0;
   private lastTime = 0;
   private lastFrame = -1;
   private meshClock = 0;
-  // Filled in place for each mesh each frame (see advanceFrame).
-  private readonly meshDrawFrame: FXDrawFrame = createDrawFrame();
   private playing = false;
   // This playback's loop choice (see play()), and whether a once-through timeline has ended: its
   // timeline then holds the last frame while particles and mesh clocks run on.
@@ -320,18 +324,24 @@ export abstract class FXEffect extends Group<FXEffectEventMap> {
       requireWebGLRenderer(options.renderer);
     }
     const isWebGL2 = options.renderer?.capabilities.isWebGL2 ?? false;
+    const level = fxGetQuality();
+    const built = specification.emitters.map((emitterSpec) =>
+      qualityReaches(level, emitterSpec.minQuality ?? "low"),
+    );
     // Checked before anything is built: a throw past here would leave emitters registered in
     // the world with no effect to dispose them.
-    const eventSources = reactionSources(specification);
+    const eventSources = reactionSources(specification, built);
     // The GPU behavior is offered only on WebGL2. FXEmitter decides whether GPU setup succeeds and
     // falls back to `behavior` if not.
     const gpuKernels = specification.emitters.map((emitterSpec, index) =>
       isWebGL2 && !eventSources.has(index) ? emitterSpec.gpuBehavior : undefined,
     );
     const sorts = specification.emitters.map((emitterSpec, index) => {
+      if (!built[index]) {
+        return undefined;
+      }
       const sort = sortOptionsOf(emitterSpec);
-      // Checked here, before anything is built: FXEmitter.fromArtifacts would throw only after
-      // earlier emitters joined the world.
+      // Checked by the effect, which names its own option, before FXEmitter.prepare would.
       const cameraUse = cameraUseOf({
         sort,
         gpuKernel: gpuKernels[index],
@@ -345,22 +355,23 @@ export abstract class FXEffect extends Group<FXEffectEventMap> {
       return sort;
     });
 
-    for (const [index, emitterSpec] of specification.emitters.entries()) {
-      const textures = texturesForSlots(emitterSpec.externalSlots, assets);
+    // Every emitter is prepared before the first is built, so that a missing asset throws while
+    // nothing has joined the world. By the emitter's index in the spec; unbuilt ones are undefined.
+    const prepared = specification.emitters.map((emitterSpec, index) => {
+      if (!built[index]) {
+        return undefined;
+      }
       const render =
         emitterSpec.render === undefined
           ? undefined
           : resolveRenderArtifact(emitterSpec.render, isWebGL2);
       const strips = stripOptionsOf(emitterSpec, isWebGL2);
-      const renders = [render, ...FX_STRIP_KINDS.map((kind) => strips[kind]?.render)].filter(
-        (each): each is FXRenderArtifact => each !== undefined,
-      );
       const sort = sorts[index];
-      const emitter = FXEmitter.fromArtifacts(
+      const emitter = FXEmitter.prepare(
         emitterSpec.behavior,
         {
           ...(render === undefined ? {} : { particles: render }),
-          textures,
+          textures: texturesForSlots(emitterSpec.externalSlots, assets),
           geometries,
           meshes,
           volumes,
@@ -370,63 +381,33 @@ export abstract class FXEffect extends Group<FXEffectEventMap> {
             : { maxLifetime: emitterSpec.maxLifetime }),
           castShadow: emitterSpec.castShadow ?? false,
           receiveShadow: emitterSpec.receiveShadow ?? false,
+          minQuality: emitterSpec.minQuality ?? "low",
           gpuKernel: gpuKernels[index],
           renderer: options.renderer,
           ...(options.camera === undefined ? {} : { camera: options.camera }),
           ...strips,
           ...(sort === undefined ? {} : { sort }),
         },
-        this.world,
+        `FXEffect: emitter "${emitterSpec.name}"`,
       );
-      applyTransform(emitter, emitterSpec.transform);
-      this.add(emitter);
-      this.emitterIndexByName.set(emitterSpec.name, this.emitters.length);
-      this.emitters.push(emitter);
-      this.emitterRenders.push(renders);
-      this.emitterDriven.push(new Set<string>());
-    }
+      const renders = [render, ...FX_STRIP_KINDS.map((kind) => strips[kind]?.render)].filter(
+        (each): each is FXRenderArtifact => each !== undefined,
+      );
+      return { emitter, renders };
+    });
 
-    // Once every emitter exists: a reaction may name any of them as its source.
-    for (const [index, emitterSpec] of specification.emitters.entries()) {
-      for (const reaction of emitterSpec.reactions ?? []) {
-        connectReaction(
-          this.emitters[reaction.source],
-          reaction.on ?? "death",
-          this.emitters[index],
-          reaction,
-          reaction.copies,
-        );
-      }
+    // What can still throw comes from the spec itself. A throw releases what was built, since no
+    // one gets the effect to dispose it.
+    try {
+      this.buildEmitters(prepared);
+      this.buildMeshes(assets, geometries, isWebGL2, level);
+      // Pose + value drive at the timeline start, so the effect shows its authored frame-0 state
+      // before playback begins.
+      this.driveFrame(0);
+    } catch (error) {
+      this.destroyContents();
+      throw error;
     }
-
-    for (const meshSpec of specification.meshes) {
-      const textures = texturesForSlots(meshSpec.externalSlots, assets);
-      const render = resolveRenderArtifact(meshSpec.render, isWebGL2);
-      const material = new FXMeshMaterial(render, textures);
-      const geometryLease = acquireGeometrySource(meshSpec.geometry, geometries);
-      const mesh = new Mesh(geometryLease.geometry, material.buildThreeMaterial());
-      if (meshSpec.receiveShadow ?? false) {
-        mesh.receiveShadow = true;
-      }
-      if (meshSpec.castShadow ?? false) {
-        mesh.castShadow = true;
-        mesh.customDepthMaterial = material.buildThreeDepthMaterial();
-      }
-      applyTransform(mesh, meshSpec.transform);
-      this.add(mesh);
-      this.meshIndexByName.set(meshSpec.name, this.meshes.length);
-      this.meshes.push(mesh);
-      this.meshGeometries.push(geometryLease);
-      this.meshRenders.push(render);
-      this.meshMaterials.push(material);
-      this.meshMotionTrackers.push(new FXObjectMotionTracker());
-      this.meshSeeds.push(nextObjectSeed());
-      this.meshDriven.push(new Set<string>());
-    }
-
-    // Pose + value drive at the timeline start, so the effect shows its authored frame-0 state
-    // before playback begins.
-    this.driveFrame(0);
 
     // Self-subscribe: from here the world drives this effect every frame; dispose() unsubscribes.
     this.world.registerEffect(this);
@@ -476,25 +457,13 @@ export abstract class FXEffect extends Group<FXEffectEventMap> {
       this.advance(deltaSeconds);
     }
     // The emitters tick after this, so a drain shows here a frame late.
-    if (this.ended && !this.drained && this.emitters.every((emitter) => emitter.isSettled)) {
+    if (this.ended && !this.drained && this.emitters.every((entry) => entry.emitter.isSettled)) {
       this.drained = true;
       this.dispatchEvent({ type: "drained" });
     }
     this.meshClock += simulationDelta;
-    for (let i = 0; i < this.meshes.length; i += 1) {
-      const mesh = this.meshes[i];
-      // World-space velocity and angular velocity since the previous frame, from the mesh's
-      // `matrixWorld`.
-      this.meshMaterials[i].advance(
-        fillObjectDrawFrame(
-          this.meshDrawFrame,
-          this.meshMotionTrackers[i],
-          mesh,
-          this.meshClock,
-          simulationDelta,
-          this.meshSeeds[i],
-        ),
-      );
+    for (const entry of this.meshes) {
+      entry.mesh.advance(simulationDelta, this.meshClock);
     }
   }
 
@@ -502,14 +471,14 @@ export abstract class FXEffect extends Group<FXEffectEventMap> {
    * The runtime emitter named `name` (its `FXEmitter`, an `Object3D`) - for a live channel the
    * editor marked "fake" (see {@link FXEffectSpec}), pose it directly through its own
    * `position`/`quaternion`/`scale`; `driveFrame` never touches that channel again. `undefined`
-   * for an unknown name or once disposed (matching {@link dispose}'s emptied index).
+   * for an unknown name, one not built at this quality level, or once disposed (matching
+   * {@link dispose}'s emptied index).
    */
   public getEmitter(name: string): FXEmitter | undefined {
     if (this.disposed) {
       return undefined;
     }
-    const index = this.emitterIndexByName.get(name);
-    return index === undefined ? undefined : this.emitters[index];
+    return this.emitterByName.get(name)?.emitter;
   }
 
   /** The runtime mesh named `name` (a `three.Mesh`), for the same live-channel posing as {@link getEmitter}. */
@@ -517,8 +486,7 @@ export abstract class FXEffect extends Group<FXEffectEventMap> {
     if (this.disposed) {
       return undefined;
     }
-    const index = this.meshIndexByName.get(name);
-    return index === undefined ? undefined : this.meshes[index];
+    return this.meshByName.get(name)?.mesh;
   }
 
   /**
@@ -530,23 +498,22 @@ export abstract class FXEffect extends Group<FXEffectEventMap> {
     if (this.disposed) {
       return;
     }
-    const index = this.emitterIndexByName.get(name);
-    if (index === undefined) {
+    const entry = this.emitterByName.get(name);
+    if (entry === undefined) {
       return;
     }
-    const specification = this.specification.emitters[index];
     const uniforms: Record<string, number | number[]> = {};
     const bindings: Record<string, number | Float32Array> = {};
     writeParameterSlots(
-      this.emitterRenders[index],
-      specification.behavior,
+      entry.renders,
+      entry.specification.behavior,
       parameter,
       materializeValue(value),
       uniforms,
       bindings,
     );
     if (Object.keys(uniforms).length > 0 || Object.keys(bindings).length > 0) {
-      this.emitters[index].applyValues({ uniforms, bindings });
+      entry.emitter.applyValues({ uniforms, bindings });
     }
   }
 
@@ -555,14 +522,14 @@ export abstract class FXEffect extends Group<FXEffectEventMap> {
     if (this.disposed) {
       return;
     }
-    const index = this.meshIndexByName.get(name);
-    if (index === undefined) {
+    const entry = this.meshByName.get(name);
+    if (entry === undefined) {
       return;
     }
     const uniforms: Record<string, number | number[]> = {};
     const bindings: Record<string, number | Float32Array> = {};
     writeParameterSlots(
-      [this.meshRenders[index]],
+      [entry.render],
       NO_BEHAVIOR_BINDINGS,
       parameter,
       materializeValue(value),
@@ -570,7 +537,7 @@ export abstract class FXEffect extends Group<FXEffectEventMap> {
       bindings,
     );
     if (Object.keys(uniforms).length > 0) {
-      this.meshMaterials[index].applyUniformValues(uniforms);
+      entry.mesh.applyValues(uniforms);
     }
   }
 
@@ -603,7 +570,7 @@ export abstract class FXEffect extends Group<FXEffectEventMap> {
     if (this.disposed) {
       return Promise.resolve();
     }
-    return whenProgramsSettle(this.emitters.flatMap((emitter) => emitter.simulationPrograms));
+    return whenProgramsSettle(this.emitters.flatMap((entry) => entry.emitter.simulationPrograms));
   }
 
   /**
@@ -617,21 +584,89 @@ export abstract class FXEffect extends Group<FXEffectEventMap> {
     this.disposed = true;
     this.playing = false;
     this.world.unregisterEffect(this);
-    for (const emitter of this.emitters) {
-      emitter.destroy();
+    this.destroyContents();
+    this.removeFromParent();
+  }
+
+  /** Builds the prepared emitters, by their index in the spec, and connects their reactions. */
+  private buildEmitters(prepared: readonly (FXPreparedEffectEmitter | undefined)[]): void {
+    const entries: (FXEffectEmitterEntry | undefined)[] = [];
+    for (const [index, emitterSpec] of this.specification.emitters.entries()) {
+      const each = prepared[index];
+      if (each === undefined) {
+        entries.push(undefined);
+        continue;
+      }
+      const emitter = FXEmitter.build(each.emitter, this.world);
+      const entry = {
+        specification: emitterSpec,
+        emitter,
+        renders: each.renders,
+        driven: new Set<string>(),
+      };
+      entries.push(entry);
+      this.emitters.push(entry);
+      this.emitterByName.set(emitterSpec.name, entry);
+      applyTransform(emitter, emitterSpec.transform);
+      this.add(emitter);
+    }
+
+    // Once every emitter exists: a reaction may name any of them as its source.
+    for (const [index, emitterSpec] of this.specification.emitters.entries()) {
+      const target = entries[index];
+      for (const reaction of emitterSpec.reactions ?? []) {
+        const source = entries[reaction.source];
+        if (target !== undefined && source !== undefined) {
+          connectReaction(
+            source.emitter,
+            reaction.on ?? "death",
+            target.emitter,
+            reaction,
+            reaction.copies,
+          );
+        }
+      }
+    }
+  }
+
+  /** Builds the meshes shown at `level`. */
+  private buildMeshes(
+    assets: Record<string, FXEffectAsset>,
+    geometries: FXAppAssets["geometries"],
+    isWebGL2: boolean,
+    level: FXQualityLevel,
+  ): void {
+    for (const meshSpec of this.specification.meshes) {
+      const minQuality = meshSpec.minQuality ?? "low";
+      if (!qualityReaches(level, minQuality)) {
+        continue;
+      }
+      const render = resolveRenderArtifact(meshSpec.render, isWebGL2);
+      const mesh = FXMesh.fromArtifactForOwner(render, {
+        textures: texturesForSlots(meshSpec.externalSlots, assets),
+        geometries,
+        castShadow: meshSpec.castShadow ?? false,
+        receiveShadow: meshSpec.receiveShadow ?? false,
+        minQuality,
+      });
+      const entry = { specification: meshSpec, mesh, render, driven: new Set<string>() };
+      this.meshes.push(entry);
+      this.meshByName.set(meshSpec.name, entry);
+      applyTransform(mesh, meshSpec.transform);
+      this.add(mesh);
+    }
+  }
+
+  /** Destroys every emitter and mesh built so far. */
+  private destroyContents(): void {
+    for (const entry of this.emitters) {
+      entry.emitter.destroy();
     }
     this.emitters.length = 0;
-    for (let i = 0; i < this.meshes.length; i += 1) {
-      const mesh = this.meshes[i];
-      this.meshGeometries[i].release();
-      (mesh.material as Material).dispose();
-      // Built here for a shadow caster, like the material above.
-      mesh.customDepthMaterial?.dispose();
+    for (const entry of this.meshes) {
+      entry.mesh.destroy();
     }
     this.meshes.length = 0;
-    this.meshGeometries.length = 0;
-    this.meshMaterials.length = 0;
-    this.removeFromParent();
   }
 
   private resetTransport(): void {
@@ -641,13 +676,13 @@ export abstract class FXEffect extends Group<FXEffectEventMap> {
     this.ended = false;
     this.drained = false;
     // meshClock is not reset: a mesh's shader runs on monotonic time, so a replay does not jump its
-    // phase. The motion trackers are reset, so a restart reports no velocity spike.
-    for (const emitter of this.emitters) {
-      emitter.stop();
-      emitter.reset();
+    // phase. The motion baselines are reset, so a restart reports no velocity spike.
+    for (const entry of this.emitters) {
+      entry.emitter.stop();
+      entry.emitter.reset();
     }
-    for (const tracker of this.meshMotionTrackers) {
-      tracker.reset();
+    for (const entry of this.meshes) {
+      entry.mesh.resetMotion();
     }
   }
 
@@ -669,11 +704,11 @@ export abstract class FXEffect extends Group<FXEffectEventMap> {
       // Loop wrap: run on into the next lap without clearing what is alive - a looping effect
       // never pops at the seam. The pose jumps back to the start, which is no motion: every motion
       // baseline is dropped, or the jump would read as a one-frame velocity spike.
-      for (const emitter of this.emitters) {
-        emitter.loopTimeline();
+      for (const entry of this.emitters) {
+        entry.emitter.loopTimeline();
       }
-      for (const tracker of this.meshMotionTrackers) {
-        tracker.reset();
+      for (const entry of this.meshes) {
+        entry.mesh.resetMotion();
       }
       now = now % duration;
       this.lastTime = 0;
@@ -705,9 +740,8 @@ export abstract class FXEffect extends Group<FXEffectEventMap> {
     if (to <= from) {
       return;
     }
-    for (let i = 0; i < this.specification.emitters.length; i += 1) {
-      const emitter = this.emitters[i];
-      for (const event of this.specification.emitters[i].events) {
+    for (const { specification, emitter } of this.emitters) {
+      for (const event of specification.events) {
         if (event.time < from || event.time >= to) {
           continue;
         }
@@ -717,82 +751,79 @@ export abstract class FXEffect extends Group<FXEffectEventMap> {
   }
 
   /**
-   * Poses every entity and scrubs its sampled parameter values into the runtime at time `time`. The
-   * root itself is never re-posed here (see {@link FXEffectSpec.transformTracks}) - only
-   * emitters/meshes, and only their non-live channels/parameters.
+   * Poses every entity and drives every value at `time`. The root itself is never re-posed here
+   * (see {@link FXEffectSpec.transformTracks}) - only emitters/meshes, and only their non-live
+   * channels/parameters.
    */
-  /** Poses every entity and drives every value at `time`. */
   private driveFrame(time: number): void {
     this.poseEntities(time);
     this.driveValues(time);
   }
 
   private poseEntities(time: number): void {
-    for (let i = 0; i < this.specification.emitters.length; i += 1) {
-      const emitterSpec = this.specification.emitters[i];
+    for (const { specification, emitter } of this.emitters) {
       applyTransform(
-        this.emitters[i],
-        sampleTransform(emitterSpec.transform, emitterSpec.transformTracks, time),
-        emitterSpec.liveChannels,
+        emitter,
+        sampleTransform(specification.transform, specification.transformTracks, time),
+        specification.liveChannels,
       );
     }
-    for (let i = 0; i < this.specification.meshes.length; i += 1) {
-      const meshSpec = this.specification.meshes[i];
+    for (const { specification, mesh } of this.meshes) {
       applyTransform(
-        this.meshes[i],
-        sampleTransform(meshSpec.transform, meshSpec.transformTracks, time),
-        meshSpec.liveChannels,
+        mesh,
+        sampleTransform(specification.transform, specification.transformTracks, time),
+        specification.liveChannels,
       );
     }
   }
 
   private driveValues(time: number): void {
-    for (let i = 0; i < this.specification.emitters.length; i += 1) {
-      this.driveEmitterValues(i, sampleTracks(this.specification.emitters[i].tracks, time));
+    for (const entry of this.emitters) {
+      this.driveEmitterValues(entry, sampleTracks(entry.specification.tracks, time));
     }
-    for (let i = 0; i < this.specification.meshes.length; i += 1) {
-      this.driveMeshValues(i, sampleTracks(this.specification.meshes[i].tracks, time));
+    for (const entry of this.meshes) {
+      this.driveMeshValues(entry, sampleTracks(entry.specification.tracks, time));
     }
   }
 
-  private driveEmitterValues(index: number, values: Map<string, number | number[]>): void {
-    const specification = this.specification.emitters[index];
-    const renders = this.emitterRenders[index];
-    const driven = this.emitterDriven[index];
+  private driveEmitterValues(
+    entry: FXEffectEmitterEntry,
+    values: Map<string, number | number[]>,
+  ): void {
+    const { behavior } = entry.specification;
     const uniforms: Record<string, number | number[]> = {};
     const bindings: Record<string, number | Float32Array> = {};
     for (const [name, value] of values) {
-      writeParameterSlots(renders, specification.behavior, name, value, uniforms, bindings);
-      driven.add(name);
+      writeParameterSlots(entry.renders, behavior, name, value, uniforms, bindings);
+      entry.driven.add(name);
     }
-    for (const name of [...driven]) {
+    for (const name of [...entry.driven]) {
       if (!values.has(name)) {
-        writeParameterBaseline(renders, specification.behavior, name, uniforms, bindings);
-        driven.delete(name);
+        writeParameterBaseline(entry.renders, behavior, name, uniforms, bindings);
+        entry.driven.delete(name);
       }
     }
     if (Object.keys(uniforms).length > 0 || Object.keys(bindings).length > 0) {
-      this.emitters[index].applyValues({ uniforms, bindings });
+      entry.emitter.applyValues({ uniforms, bindings });
     }
   }
 
-  private driveMeshValues(index: number, values: Map<string, number | number[]>): void {
-    const render = this.meshRenders[index];
-    const driven = this.meshDriven[index];
+  private driveMeshValues(entry: FXEffectMeshEntry, values: Map<string, number | number[]>): void {
+    const renders = [entry.render];
     const uniforms: Record<string, number | number[]> = {};
     const bindings: Record<string, number | Float32Array> = {};
     for (const [name, value] of values) {
-      writeParameterSlots([render], NO_BEHAVIOR_BINDINGS, name, value, uniforms, bindings);
-      driven.add(name);
+      writeParameterSlots(renders, NO_BEHAVIOR_BINDINGS, name, value, uniforms, bindings);
+      entry.driven.add(name);
     }
-    for (const name of [...driven]) {
+    for (const name of [...entry.driven]) {
       if (!values.has(name)) {
-        writeParameterBaseline([render], NO_BEHAVIOR_BINDINGS, name, uniforms, bindings);
-        driven.delete(name);
+        writeParameterBaseline(renders, NO_BEHAVIOR_BINDINGS, name, uniforms, bindings);
+        entry.driven.delete(name);
       }
     }
     if (Object.keys(uniforms).length > 0) {
-      this.meshMaterials[index].applyUniformValues(uniforms);
+      entry.mesh.applyValues(uniforms);
     }
   }
 }
@@ -848,16 +879,20 @@ function sortOptionsOf(emitterSpec: FXEffectEmitterSpec): FXEmitterSortOptions |
 }
 
 /**
- * The indices of the emitters some reaction in `specification` listens to - built on the CPU, the
- * only simulation that sees its particles' births and deaths.
+ * The indices of the emitters some reaction in `specification` listens to, of those `built` - built
+ * on the CPU, the only simulation that sees its particles' births and deaths. Every reaction is
+ * checked, built or not.
  * @throws On a reaction naming an emitter the effect does not have, one naming no particle event,
  *   one that cannot be fired by a particle event (see {@link assertReactionAction}), or one whose
  *   copies do not fit its source's slot and its emitter's inherit layout (see
  *   {@link assertValidInheritCopies}).
  */
-function reactionSources(specification: FXEffectSpec): ReadonlySet<number> {
+function reactionSources(
+  specification: FXEffectSpec,
+  built: readonly boolean[],
+): ReadonlySet<number> {
   const sources = new Set<number>();
-  for (const emitter of specification.emitters) {
+  for (const [index, emitter] of specification.emitters.entries()) {
     for (const reaction of emitter.reactions ?? []) {
       if (
         !Number.isInteger(reaction.source) ||
@@ -883,7 +918,9 @@ function reactionSources(specification: FXEffectSpec): ReadonlySet<number> {
         emitter.behavior.inherit?.stride ?? 0,
         `FXEffect: emitter "${emitter.name}" reaction copies`,
       );
-      sources.add(reaction.source);
+      if (built[index] && built[reaction.source]) {
+        sources.add(reaction.source);
+      }
     }
   }
   return sources;

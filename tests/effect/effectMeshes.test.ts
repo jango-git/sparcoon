@@ -73,11 +73,11 @@ describe("FXEffect mesh construction", () => {
     const render = unlitArtifact({
       uniformDeclarations: ["uniform sampler2D u_param_flame;"],
       uniforms: { u_param_flame: { type: "sampler2D", external: "u_param_flame" } },
+      geometry: { type: "custom", external: "rock" },
     });
     const { effect } = meshEffect(
       {
         render: renderForBothTargets(render),
-        geometry: { type: "custom", external: "rock" },
         externalSlots: ["flame"],
       },
       { rock: geometry, flame },

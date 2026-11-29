@@ -16,6 +16,7 @@ import {
   colorMaterial,
   fragmentReadProperties,
   FX_FRAGMENT_MODEL_MATRIX,
+  FX_FRAME_UNIFORM_DECLARATIONS,
   type FXMaterialSlots,
   graphVaryings,
   outputOrDefault,
@@ -478,10 +479,7 @@ function buildStripMaterial(
   const attributes = stripLayoutAttributes(layout, strip.kind);
   const sharedDeclarations = [
     "varying vec2 p_uv;",
-    "uniform float u_time;",
-    "uniform float u_deltaTime;",
-    "uniform vec3 objectVelocity;",
-    "uniform vec3 objectAngularVelocity;",
+    FX_FRAME_UNIFORM_DECLARATIONS,
     "varying float p_cameraDistance;",
     frame.varyings,
   ];

@@ -3,6 +3,14 @@ import { type BufferGeometry, type Material, Mesh } from "three";
 import type { FXGeometryLease, FXRenderArtifact } from "../artifact/FXArtifact.js";
 import { FXObjectMotionTracker } from "../emitter/FXObjectMotion.Internal.js";
 import { acquireGeometrySource } from "../instancedParticle/primitiveGeometry.js";
+import {
+  assertQualityLevel,
+  fxGetQuality,
+  type FXQualityLevel,
+  qualityCastsShadow,
+  qualityIndex,
+  qualityReaches,
+} from "../quality/FXQuality.js";
 import { FXWorld } from "../world/FXWorld.js";
 import {
   createDrawFrame,
@@ -23,6 +31,8 @@ export interface FXFromMeshArtifactOptions {
   readonly castShadow?: boolean;
   /** Receive shadows. default false */
   readonly receiveShadow?: boolean;
+  /** See {@link FXMesh.minQuality}. default "low" */
+  readonly minQuality?: FXQualityLevel;
 }
 
 /**
@@ -30,9 +40,20 @@ export interface FXFromMeshArtifactOptions {
  * Extends `THREE.Mesh`. It joins an {@link FXWorld} on construction and leaves on {@link destroy},
  * and each tick receives the shared clock and its world-space velocity and angular velocity. Not in
  * the main entry, available through `sparcoon/editor`.
+ *
+ * Its `castShadow` follows the quality level every tick, and is not the host's to set.
+ *
+ * Below `"medium"` quality it casts no shadow. A shadow asked for while the level is `"low"` is not
+ * built, so it stays off when the level rises.
  */
 export class FXMesh extends Mesh {
-  private readonly world: FXWorld;
+  /**
+   * The lowest quality level it is drawn at (see `fxSetQuality`). Below it its material is hidden,
+   * not the mesh, so the host's `visible` stays its own.
+   */
+  public minQuality: FXQualityLevel;
+
+  private readonly world: FXWorld | undefined;
   private readonly driver: FXMeshMaterial;
   private readonly motionTracker = new FXObjectMotionTracker();
   // Filled in place each tick (see onWorldTick).
@@ -51,18 +72,20 @@ export class FXMesh extends Mesh {
     driver: FXMeshMaterial,
     threeMaterial: Material,
     depthMaterial: Material | undefined,
-    world: FXWorld,
+    minQuality: FXQualityLevel,
+    world: FXWorld | undefined,
   ) {
     super(geometryLease.geometry, threeMaterial);
     this.driver = driver;
     this.geometryLease = geometryLease;
+    this.minQuality = minQuality;
     this.world = world;
     if (depthMaterial !== undefined) {
       this.depthMaterial = depthMaterial;
       this.castShadow = true;
       this.customDepthMaterial = depthMaterial;
     }
-    this.world.registerObject(this);
+    this.world?.registerObject(this);
   }
 
   /** Builds a mesh into `world` from a precompiled render artifact. */
@@ -71,15 +94,36 @@ export class FXMesh extends Mesh {
     options: FXFromMeshArtifactOptions = {},
     world: FXWorld = FXWorld.getDefault(),
   ): FXMesh {
+    return FXMesh.build(render, options, world);
+  }
+
+  /** @internal A mesh in no world, which its owner ticks through {@link advance}. */
+  public static fromArtifactForOwner(
+    render: FXRenderArtifact,
+    options: FXFromMeshArtifactOptions = {},
+  ): FXMesh {
+    return FXMesh.build(render, options, undefined);
+  }
+
+  private static build(
+    render: FXRenderArtifact,
+    options: FXFromMeshArtifactOptions,
+    world: FXWorld | undefined,
+  ): FXMesh {
+    const minQuality = options.minQuality ?? "low";
+    assertQualityLevel(minQuality, "FXMesh.fromArtifact.options.minQuality");
     const driver = new FXMeshMaterial(render, options.textures);
     const geometryLease = acquireGeometrySource(render.geometry, options.geometries ?? {});
     const depthMaterial =
-      (options.castShadow ?? false) ? driver.buildThreeDepthMaterial() : undefined;
+      (options.castShadow ?? false) && qualityCastsShadow(fxGetQuality())
+        ? driver.buildThreeDepthMaterial()
+        : undefined;
     const mesh = new FXMesh(
       geometryLease,
       driver,
       driver.buildThreeMaterial(),
       depthMaterial,
+      minQuality,
       world,
     );
     if (options.receiveShadow ?? false) {
@@ -90,16 +134,34 @@ export class FXMesh extends Mesh {
 
   /** @internal Driven by {@link FXWorld.update}. */
   public onWorldTick(deltaTime: number, elapsedTime: number): void {
+    this.advance(deltaTime, elapsedTime);
+  }
+
+  /**
+   * @internal Draws the next frame `deltaTime` seconds on at clock `time`, at the current quality
+   * level: from its world's tick, or from its owner's for a mesh in none.
+   */
+  public advance(deltaTime: number, time: number): void {
+    const level = fxGetQuality();
+    this.castShadow = this.depthMaterial !== undefined && qualityCastsShadow(level);
+    (this.material as Material).visible = qualityReaches(level, this.minQuality);
     this.driver.advance(
       fillObjectDrawFrame(
         this.drawFrame,
         this.motionTracker,
         this,
-        elapsedTime,
+        time,
         deltaTime,
         this.seed,
+        qualityIndex(level),
       ),
     );
+  }
+
+  /** @internal Forgets the motion baseline: the next tick reads its pose as no motion (a timeline
+   *  that jumps back to its start). */
+  public resetMotion(): void {
+    this.motionTracker.reset();
   }
 
   /** Scrubs live uniform values by name (picked up next frame). Unknown name = safe no-op. */
@@ -119,7 +181,7 @@ export class FXMesh extends Mesh {
       return;
     }
     this.destroyed = true;
-    this.world.unregisterObject(this);
+    this.world?.unregisterObject(this);
     this.geometryLease.release();
     (this.material as Material).dispose();
     if (this.depthMaterial !== undefined) {

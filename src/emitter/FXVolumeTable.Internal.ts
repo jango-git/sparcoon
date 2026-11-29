@@ -25,23 +25,27 @@ interface FXVolumeTableEntry {
 const tables = new WeakMap<Data3DTexture, FXVolumeTableEntry>();
 
 /**
- * @internal The table of `texture`, the asset `name`.
+ * @internal The table of `texture`, the asset `name`. `subject` names the caller in an error.
  * @throws When it is not R8 (`RedFormat`, `UnsignedByteType`) with its texels on the CPU.
  */
-export function volumeTableOf(texture: Data3DTexture, name: string): FXVolumeTable {
+export function volumeTableOf(
+  texture: Data3DTexture,
+  name: string,
+  subject: string,
+): FXVolumeTable {
   const known = tables.get(texture);
   if (known?.version === texture.version) {
     return known.table;
   }
-  const table = buildVolumeTable(texture, name);
+  const table = buildVolumeTable(texture, name, subject);
   tables.set(texture, { version: texture.version, table });
   return table;
 }
 
-function buildVolumeTable(texture: Data3DTexture, name: string): FXVolumeTable {
-  const subject = `FXEmitter.fromArtifacts: the 3D texture "${name}"`;
+function buildVolumeTable(texture: Data3DTexture, name: string, subject: string): FXVolumeTable {
+  const asset = `${subject}: the 3D texture "${name}"`;
   if (texture.format !== RedFormat || texture.type !== UnsignedByteType) {
-    throw new Error(`${subject} must be RedFormat with UnsignedByteType (R8)`);
+    throw new Error(`${asset} must be RedFormat with UnsignedByteType (R8)`);
   }
   const { data, width, height, depth } = texture.image as {
     readonly data: unknown;
@@ -51,12 +55,10 @@ function buildVolumeTable(texture: Data3DTexture, name: string): FXVolumeTable {
   };
   const count = width * height * depth;
   if (!Number.isInteger(count) || count < 1) {
-    throw new Error(
-      `${subject} has no texels (${String(width)}x${String(height)}x${String(depth)})`,
-    );
+    throw new Error(`${asset} has no texels (${String(width)}x${String(height)}x${String(depth)})`);
   }
   if (!(data instanceof Uint8Array) || data.length !== count) {
-    throw new Error(`${subject} must hold its ${String(count)} texels in image.data, a Uint8Array`);
+    throw new Error(`${asset} must hold its ${String(count)} texels in image.data, a Uint8Array`);
   }
   const values = new Float32Array(FX_VOLUME_HEADER_FLOATS + count);
   values[0] = width;

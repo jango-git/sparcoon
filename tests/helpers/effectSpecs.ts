@@ -45,8 +45,9 @@ export function emitterSpec(
 export function meshSpec(name: string, over: Partial<FXEffectMeshSpec> = {}): FXEffectMeshSpec {
   return {
     name,
-    render: renderForBothTargets(unlitArtifact()),
-    geometry: { type: "primitive", primitive: "plane" },
+    render: renderForBothTargets(
+      unlitArtifact({ geometry: { type: "primitive", primitive: "plane" } }),
+    ),
     externalSlots: [],
     transform: IDENTITY_TRANSFORM,
     transformTracks: [],

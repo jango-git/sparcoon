@@ -61,7 +61,7 @@ export const EXAMPLES: readonly Example[] = [
   example({
     id: "campfire",
     title: "Campfire",
-    tags: "flipbook, Half-Lit, ground collision",
+    tags: "flipbook, Half-Lit, SDF collision",
     module: async () => (await import("../effects/Campfire")).Campfire,
     assets: {
       tFire: "T_Fire.webp",
@@ -155,7 +155,7 @@ export const EXAMPLES: readonly Example[] = [
   example({
     id: "fireflies",
     title: "Fireflies",
-    tags: "spawn on a mesh, curl noise",
+    tags: "spawn on a mesh, curl noise, SDF avoidance",
     module: async () => (await import("../effects/Fireflies")).Fireflies,
     assets: { tGlow: "T_Glow.webp", MossRock: "MossRock.glb" },
     view: { position: [0, 1.8, 4.3], target: [0, 1.25, 0], fov: 50 },
@@ -165,7 +165,7 @@ export const EXAMPLES: readonly Example[] = [
   example({
     id: "sparks",
     title: "Sparks",
-    tags: "GPU simulation, collision, shadows",
+    tags: "GPU simulation, scene depth collision, shadows",
     module: async () => (await import("../effects/Sparks")).Sparks,
     assets: {},
     view: { position: [0, 1.3, 5.2], target: [0, 1, 0], fov: 45 },

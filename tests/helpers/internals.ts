@@ -142,15 +142,17 @@ export function ribbonOf(emitter: FXEmitter): RibbonInternals {
   return ribbon;
 }
 
-/** Drives emitter `index` of `effect` with one frame's sampled parameter values. */
+/** Drives the `index`th emitter `effect` built with one frame's sampled parameter values. */
 export function driveEmitterValues(
   effect: FXEffect,
   index: number,
   values: Map<string, number>,
 ): void {
-  (
-    effect as unknown as { driveEmitterValues(index: number, values: Map<string, number>): void }
-  ).driveEmitterValues(index, values);
+  const internals = effect as unknown as {
+    emitters: readonly unknown[];
+    driveEmitterValues(entry: unknown, values: Map<string, number>): void;
+  };
+  internals.driveEmitterValues(internals.emitters[index], values);
 }
 
 /** How many objects (emitters, meshes) `world` ticks. */

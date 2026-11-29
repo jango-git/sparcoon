@@ -2,12 +2,12 @@ import type { Camera, Object3DEventMap, WebGLRenderer } from "three";
 
 import type {
   FXBehaviorArtifact,
-  FXGeometrySource,
   FXParticleKernelArtifact,
   FXRenderArtifactsByGLSLTier,
 } from "../artifact/FXArtifact.js";
 import type { FXParticleEventKind } from "../emitter/FXEmitter.Internal.js";
 import type { FXInheritCopies } from "../emitter/FXInheritance.js";
+import type { FXQualityLevel } from "../quality/FXQuality.js";
 import type { FXStripKind, FXStripOptions } from "../strip/FXStripOptions.js";
 import type { FXWorld } from "../world/FXWorld.js";
 import type { FXSpawnAction } from "./FXSpawnAction.js";
@@ -127,6 +127,11 @@ export interface FXEffectEmitterSpec {
   /** Timeline Value names the editor marked "fake": excluded from `tracks`, driven only through
    * {@link FXEffect.setEmitterParam}. */
   readonly liveParams: readonly string[];
+  /**
+   * The lowest quality level the emitter is shown at (see `FXEmitter.minQuality`). An effect
+   * created below it does not build the emitter at all. Absent means every level.
+   */
+  readonly minQuality?: FXQualityLevel;
 }
 
 /** An emitter's strip of `K`: its options (see `FXStripOptions`), its render artifact per GLSL
@@ -145,8 +150,8 @@ export type FXEffectRibbonSpec = FXEffectStripSpec<"ribbon">;
 export interface FXEffectMeshSpec {
   /** The editor-authored name, addressing this mesh through {@link FXEffect.getMesh} etc. */
   readonly name: string;
+  /** What it is drawn with, its geometry included. */
   readonly render: FXRenderArtifactsByGLSLTier;
-  readonly geometry: FXGeometrySource;
   /** See {@link FXEffectEmitterSpec.castShadow}. */
   readonly castShadow?: boolean;
   /** See {@link FXEffectEmitterSpec.receiveShadow}. */
@@ -159,6 +164,8 @@ export interface FXEffectMeshSpec {
   readonly liveChannels: readonly FXTransformChannel[];
   /** See {@link FXEffectEmitterSpec.liveParams}. */
   readonly liveParams: readonly string[];
+  /** See {@link FXEffectEmitterSpec.minQuality} and `FXMesh.minQuality`. */
+  readonly minQuality?: FXQualityLevel;
 }
 
 /** A whole exported project: duration/fps, root transform, and every emitter + mesh. */

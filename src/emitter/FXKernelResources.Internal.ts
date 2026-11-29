@@ -31,7 +31,7 @@ interface FXResourceKind<A extends keyof FXAppAssets> {
   readonly assets: A;
   readonly noun: string;
   readonly sampler: string;
-  read(asset: FXAppAssets[A][string], name: string): FXKernelResource;
+  read(asset: FXAppAssets[A][string], name: string, subject: string): FXKernelResource;
 }
 
 /** Each kind of resource, by the artifact field naming its assets. A reader throws when the asset
@@ -46,35 +46,49 @@ const RESOURCE_KINDS: {
     assets: "geometries",
     noun: "geometry",
     sampler: "mesh surface",
-    read: (geometry, name) => ({ kind: "surface", table: meshSurfaceOf(geometry, name) }),
+    read: (geometry, name, subject) => ({
+      kind: "surface",
+      table: meshSurfaceOf(geometry, name, subject),
+    }),
   },
   objectSurfaces: {
     assets: "meshes",
     noun: "mesh",
     sampler: "object surface",
-    read: (mesh, name) => ({ kind: "objectSurface", ...objectSurfaceOf(mesh, name) }),
+    read: (mesh, name, subject) => ({
+      kind: "objectSurface",
+      ...objectSurfaceOf(mesh, name, subject),
+    }),
   },
   skinnedSurfaces: {
     assets: "meshes",
     noun: "mesh",
     sampler: "skinned surface",
-    read: (mesh, name) => ({ kind: "skinnedSurface", ...skinnedSurfaceOf(mesh, name) }),
+    read: (mesh, name, subject) => ({
+      kind: "skinnedSurface",
+      ...skinnedSurfaceOf(mesh, name, subject),
+    }),
   },
   volumes: {
     assets: "volumes",
     noun: "3D texture",
     sampler: "volume",
-    read: (texture, name) => ({ kind: "volume", table: volumeTableOf(texture, name) }),
+    read: (texture, name, subject) => ({
+      kind: "volume",
+      table: volumeTableOf(texture, name, subject),
+    }),
   },
 };
 
 /**
- * @internal The resources `kernel` samples, each read from the app's asset it names.
+ * @internal The resources `kernel` samples, each read from the app's asset it names. `subject`
+ * names the caller in an error.
  * @throws When one is missing or cannot be read.
  */
 export function kernelResourcesOf(
   kernel: FXKernelResourceNames,
   assets: FXAppAssets,
+  subject: string,
 ): FXKernelResources {
   const resources: Record<string, FXKernelResource> = {};
   for (const field of Object.keys(RESOURCE_KINDS) as FXKernelResourceField[]) {
@@ -84,11 +98,9 @@ export function kernelResourcesOf(
       const name = names[binding];
       const asset = assets[kind.assets][name] as FXAppAssets[keyof FXAppAssets][string] | undefined;
       if (asset === undefined) {
-        throw new Error(
-          `FXEmitter.fromArtifacts: no ${kind.noun} "${name}" for the ${kind.sampler} it samples`,
-        );
+        throw new Error(`${subject}: no ${kind.noun} "${name}" for the ${kind.sampler} it samples`);
       }
-      resources[binding] = kind.read(asset, name);
+      resources[binding] = kind.read(asset, name, subject);
     }
   }
   return resources;

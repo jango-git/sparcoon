@@ -4,7 +4,6 @@ import type {
   FXEmitterPlayOptions,
   FXParticleEventKind,
   FXParticleEventListener,
-  FXSpawnOrigin,
 } from "../emitter/FXEmitter.Internal.js";
 import {
   assertValidInheritCopies,
@@ -44,23 +43,28 @@ export interface FXParticleEventSource {
   onParticleEvent(kind: FXParticleEventKind, listener: FXParticleEventListener): () => void;
 }
 
+/** Where and how a {@link FXSpawnAction} spawns: what its burst or play takes besides its own
+ *  numbers. */
+export type FXSpawnActionOptions = Partial<
+  Pick<FXEmitterBurstOptions, "origin" | "scaleByQuality">
+>;
+
 /**
- * Fires `action` on `target`, from `origin` when given. A zero count or rate is a no-op rather than
- * the emitter's throw: authored data reaches this from a frame loop, which must not throw.
+ * Fires `action` on `target` with `options`. A zero count or rate is a no-op rather than the
+ * emitter's throw: authored data reaches this from a frame loop, which must not throw.
  */
 export function fireSpawnAction(
   target: FXSpawnTarget,
   action: FXSpawnAction,
-  origin?: FXSpawnOrigin,
+  options: FXSpawnActionOptions = {},
 ): void {
-  const at = origin === undefined ? {} : { origin };
   if (action.kind === "burst") {
     if (action.count > 0) {
-      target.burst(action.count, at);
+      target.burst(action.count, options);
     }
   } else if (action.rate > 0) {
     target.play(action.rate, {
-      ...at,
+      ...options,
       ...(action.duration > 0 ? { duration: action.duration } : {}),
       ...(action.over === undefined ? {} : { over: action.over }),
     });
@@ -87,7 +91,7 @@ export function assertReactionAction(action: FXSpawnAction, subject: string): vo
 /**
  * Fires `action` on `target` at every `kind` event of `source`'s particles, from where the particle
  * was born or died and moving as the event says (see `FXParticleEvent`), its births
- * inheriting what `copies` take of it (see {@link FXSpawnOrigin}). Both sides' layouts are read at
+ * inheriting what `copies` take of it (see `FXSpawnOrigin`). Both sides' layouts are read at
  * the call: a source or target rebuilt with another one is connected afresh.
  * @returns Disconnects the two.
  * @throws When `action` is a play without end: one per event would pile up without bound. When
@@ -115,10 +119,13 @@ export function connectReaction(
     velocity: readonly number[];
     inherited: Float32Array;
   } = { position: [], velocity: [], inherited };
+  /** The source's births are thinned by the quality level already, so its particles' spawns are
+   *  not thinned again. */
+  const reactionOptions = { origin, scaleByQuality: false };
   return source.onParticleEvent(kind, (event) => {
     origin.position = event.position;
     origin.velocity = event.velocity;
     inheritFrom(event.slot, copies, defaults, inherited);
-    fireSpawnAction(target, action, origin);
+    fireSpawnAction(target, action, reactionOptions);
   });
 }

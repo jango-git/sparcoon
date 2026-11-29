@@ -1,4 +1,4 @@
-import type { Camera, Mesh, WebGLRenderer } from "three";
+import type { Camera, Material, Mesh, WebGLRenderer } from "three";
 import { Object3D, Vector3 } from "three";
 
 import type {
@@ -15,6 +15,16 @@ import {
   assertValidPositiveInteger,
   assertValidPositiveNumber,
 } from "../miscellaneous/asserts.js";
+import {
+  assertQualityLevel,
+  fxGetQuality,
+  type FXQualityLevel,
+  qualityCastsShadow,
+  qualityIndex,
+  qualityReaches,
+  qualitySortScale,
+  qualitySpawnScale,
+} from "../quality/FXQuality.js";
 import { FXArtifactMaterial } from "../render/FXArtifactMaterial.js";
 import { flushStateResets } from "../render/FXDeferredStateReset.Internal.js";
 import { createDrawFrame, type FXDrawFrame } from "../render/FXDrawFrame.Internal.js";
@@ -57,11 +67,24 @@ import type { FXAppAssets, FXFromArtifactsOptions } from "./FXFromArtifactsOptio
 import { FXGPUEmitterDriver } from "./FXGPUEmitterDriver.Internal.js";
 import { assertValidInherited, inheritDefaultsOf } from "./FXInheritance.js";
 import { FXJSEmitterDriver } from "./FXJSEmitterDriver.Internal.js";
-import { kernelResourcesOf } from "./FXKernelResources.Internal.js";
+import { type FXKernelResources, kernelResourcesOf } from "./FXKernelResources.Internal.js";
 import type { FXLinkedProgram } from "./FXLinkedProgram.Internal.js";
 import { FXObjectMotionTracker } from "./FXObjectMotion.Internal.js";
 import { sampleObjectMotion } from "./FXObjectMotionSample.Internal.js";
 import { FXParticleEventChannel } from "./FXParticleEventChannel.Internal.js";
+
+/**
+ * @internal What {@link FXEmitter.prepare} checked and read: the inputs of an emitter that
+ * {@link FXEmitter.build} builds.
+ */
+export interface FXPreparedEmitter {
+  readonly behavior: FXBehaviorArtifact;
+  readonly options: FXFromArtifactsOptions;
+  readonly capacity: number;
+  readonly defaultInherited: Float32Array;
+  readonly resources: FXKernelResources;
+  readonly gpuResources: FXKernelResources;
+}
 
 /**
  * A particle emitter: one instanced draw. A behavior artifact simulates the particles and a render
@@ -81,6 +104,9 @@ export class FXEmitter extends Object3D {
   /** How this emitter sorts its particles back to front; `undefined` when it was built without
    *  `sort` (see {@link FXEmitterOptions.sort}). */
   public readonly sort: FXEmitterSort | undefined;
+  /** The lowest quality level it is shown at (see `fxSetQuality`). Below it the emitter clears its
+   *  particles and spawns none, while its scheduled plays and bursts run out their time. */
+  public minQuality: FXQualityLevel;
 
   private readonly world: FXWorld;
   private readonly driver: FXEmitterDriver;
@@ -111,16 +137,7 @@ export class FXEmitter extends Object3D {
     delay: number;
     origin: FXBirthOrigin | undefined;
   }[] = [];
-  private readonly activePlays: {
-    handler: number;
-    rate: number;
-    over: FXEmissionBasis;
-    duration: number;
-    elapsed: number;
-    accumulator: number;
-    delay: number;
-    origin: FXBirthOrigin | undefined;
-  }[] = [];
+  private readonly activePlays: FXActivePlay[] = [];
   // Births that are due and wait for this emitter's tick to seed them, in call order - the only way
   // particles are born (see tick). Not cancellable: only `reset` drops them.
   private readonly dueBirths: FXDueBirth[] = [];
@@ -142,6 +159,10 @@ export class FXEmitter extends Object3D {
   private readonly birthsElsewhere: FXDueBirth[] = [];
 
   private sortingAccumulator = 0;
+  /** The quality level of the latest tick. */
+  private level: FXQualityLevel = fxGetQuality();
+  /** Whether {@link minQuality} showed the emitter at {@link level}. */
+  private shown = true;
   private readonly sortingCameraWorldPosition = new Vector3();
 
   // The emitter's `matrixWorld` as a column-major mat4, plus its world-space velocity/angular
@@ -194,15 +215,10 @@ export class FXEmitter extends Object3D {
     this.strips = new FXEmitterStrips(this, driver, limits);
 
     // Every check that can throw comes first, before this emitter owns anything of its own (the
-    // caller, fromArtifacts, releases the driver it handed in).
+    // caller, build, releases the driver it handed in). The options were checked by prepare.
     this.assertCanSpawn("FXEmitter.constructor");
-    if (options.maxLifetime !== undefined) {
-      assertValidNonNegativeNumber(
-        options.maxLifetime,
-        "FXEmitter.constructor.options.maxLifetime",
-      );
-    }
     this.maxLifetime = options.maxLifetime;
+    this.minQuality = options.minQuality ?? "low";
     this.camera = options.camera;
     this.sort = options.sort === undefined ? undefined : sortOf(options.sort);
 
@@ -302,6 +318,20 @@ export class FXEmitter extends Object3D {
     options: FXFromArtifactsOptions = {},
     world: FXWorld = FXWorld.getDefault(),
   ): FXEmitter {
+    return FXEmitter.build(FXEmitter.prepare(behavior, options, "FXEmitter.fromArtifacts"), world);
+  }
+
+  /**
+   * @internal Checks the options of an emitter and reads the assets its kernels sample, building
+   * nothing and joining no world, so that a caller building several emitters can check them all
+   * first. `subject` names the caller in an asset error.
+   * @throws When an option is invalid, or an asset is missing or cannot be read.
+   */
+  public static prepare(
+    behavior: FXBehaviorArtifact,
+    options: FXFromArtifactsOptions,
+    subject: string,
+  ): FXPreparedEmitter {
     const capacity = options.expectedCapacity ?? EMITTER_DEFAULT_EXPECTED_CAPACITY;
     const defaultInherited = inheritDefaultsOf(
       behavior.inherit,
@@ -325,20 +355,41 @@ export class FXEmitter extends Object3D {
         `FXEmitter.fromArtifacts.options: an emitter that ${cameraUse} needs a camera`,
       );
     }
-    const cameraView = readsSceneDepth(options) ? new FXCameraView() : undefined;
+    if (options.maxLifetime !== undefined) {
+      assertValidNonNegativeNumber(
+        options.maxLifetime,
+        "FXEmitter.fromArtifacts.options.maxLifetime",
+      );
+    }
+    assertQualityLevel(options.minQuality ?? "low", "FXEmitter.fromArtifacts.options.minQuality");
 
-    // Before anything owns a GPU resource - a missing or unreadable asset throws on either backend.
-    const geometries = options.geometries ?? {};
+    // A missing or unreadable asset throws on either backend.
     const assets: FXAppAssets = {
-      geometries,
+      geometries: options.geometries ?? {},
       meshes: options.meshes ?? {},
       volumes: options.volumes ?? {},
     };
-    const resources = kernelResourcesOf(behavior, assets);
-    const gpuResources =
-      options.gpuKernel === undefined ? {} : kernelResourcesOf(options.gpuKernel, assets);
+    return {
+      behavior,
+      options,
+      capacity,
+      defaultInherited,
+      resources: kernelResourcesOf(behavior, assets, subject),
+      gpuResources:
+        options.gpuKernel === undefined
+          ? {}
+          : kernelResourcesOf(options.gpuKernel, assets, subject),
+    };
+  }
 
-    const draw = particleDrawOf(options.particles, options.textures, geometries);
+  /**
+   * @internal Builds the emitter `prepared` describes into `world`. What can still throw here comes
+   * from the artifacts themselves, and a throw releases what was built.
+   */
+  public static build(prepared: FXPreparedEmitter, world: FXWorld): FXEmitter {
+    const { behavior, options, capacity, defaultInherited, resources, gpuResources } = prepared;
+    const cameraView = readsSceneDepth(options) ? new FXCameraView() : undefined;
+    const draw = particleDrawOf(options.particles, options.textures, options.geometries ?? {});
 
     // The one place this emitter's backend is chosen, ever (never switched mid-playback). A GPU
     // that cannot hold the kernel (its slot, texture units or resources) falls back to the
@@ -470,6 +521,10 @@ export class FXEmitter extends Object3D {
    * so moving the emitter between two bursts of one frame spawns them in two places - or from
    * `options.origin`; parameter values are those of the tick. A delayed burst spawns from the pose
    * of the tick it expires on, or from its origin.
+   *
+   * Below the `"high"` quality level the count is thinned to that level's share, rounded, and never
+   * below one particle (see {@link FXEmitterBurstOptions.scaleByQuality}). An emitter that draws a
+   * ribbon is never thinned: its births are the ribbon's points.
    * @returns Handler for {@link stop} to cancel a pending delayed burst.
    */
   public burst(count: number, options: Partial<FXEmitterBurstOptions> = {}): number {
@@ -486,15 +541,17 @@ export class FXEmitter extends Object3D {
     }
     const handler = this.nextHandler++;
     const origin = options.origin === undefined ? undefined : this.birthOrigin(options.origin);
+    const born =
+      (options.scaleByQuality ?? true) ? Math.max(1, Math.round(count * this.spawnScale())) : count;
 
     if (delay <= 0) {
       this.dueBirths.push({
-        count,
+        count: born,
         matrix: origin === undefined ? [...this.worldTransform().worldMatrix] : undefined,
         origin,
       });
     } else {
-      this.pendingBursts.push({ handler, count, delay, origin });
+      this.pendingBursts.push({ handler, count: born, delay, origin });
     }
 
     return handler;
@@ -507,6 +564,9 @@ export class FXEmitter extends Object3D {
    * one spreads its births over it: each as old as how long before the tick's end it fell, from
    * where the emitter stood then, so a fast emitter leaves an even stream rather than one clump a
    * tick.
+   *
+   * Below the `"high"` quality level the rate is thinned to that level's share, as a burst's count
+   * is (see {@link burst}), from tick to tick: a level set while it plays changes it at once.
    * @returns Handler for {@link stop} to cancel.
    */
   public play(rate: number, options: Partial<FXEmitterPlayOptions> = {}): number {
@@ -544,6 +604,7 @@ export class FXEmitter extends Object3D {
       accumulator: 0,
       delay: options.delay ?? 0,
       origin: options.origin === undefined ? undefined : this.birthOrigin(options.origin),
+      scaled: options.scaleByQuality ?? true,
     });
 
     return handler;
@@ -825,14 +886,14 @@ export class FXEmitter extends Object3D {
 
   // The shadow flags `options` ask for, on a mesh that has none yet. Only drawn particles cast or
   // receive one; the second (depth) ShaderMaterial is paid for only when a cast shadow is asked
-  // for. `frustumCulled` is already false on the mesh, so the shadow pass's frustum check is a
-  // no-op just like the color pass.
+  // for at a quality level that casts it. `frustumCulled` is already false on the mesh, so the
+  // shadow pass's frustum check is a no-op just like the color pass.
   private applyShadows(options: Partial<FXEmitterOptions>): void {
     if (this.particleDraw === undefined) {
       return;
     }
     this.mesh.receiveShadow = options.receiveShadow ?? EMITTER_DEFAULT_RECEIVE_SHADOW;
-    if (options.castShadow ?? EMITTER_DEFAULT_CAST_SHADOW) {
+    if ((options.castShadow ?? EMITTER_DEFAULT_CAST_SHADOW) && qualityCastsShadow(fxGetQuality())) {
       this.mesh.castShadow = true;
       this.mesh.customDepthMaterial = this.particleDraw.material.buildThreeDepthMaterial(
         this.driver.layout,
@@ -864,6 +925,7 @@ export class FXEmitter extends Object3D {
     // Always length 3 (see its declaration).
     frame.objectVelocity = this.emitterTransform.velocity as [number, number, number];
     frame.objectAngularVelocity = this.emitterTransform.angularVelocity as [number, number, number];
+    frame.quality = qualityIndex(this.level);
     material.advance(frame);
   }
 
@@ -905,7 +967,12 @@ export class FXEmitter extends Object3D {
     // Sampling the motion updated `matrixWorld`; a settled emitter's draw stage reads the pose too.
     const transform = this.copyWorldMatrix();
     this.driver.advance(deltaTime);
+    this.applyQuality(fxGetQuality());
 
+    if (!this.shown) {
+      this.runOutHiddenSchedule(deltaTime);
+      return;
+    }
     if (this.isSettled) {
       return;
     }
@@ -965,31 +1032,14 @@ export class FXEmitter extends Object3D {
 
     for (let i = this.activePlays.length - 1; i >= 0; i--) {
       const play = this.activePlays[i];
-      let effectiveDeltaTime = deltaTime;
-
-      if (play.delay > 0) {
-        play.delay -= deltaTime;
-
-        if (play.delay > 0) {
-          continue;
-        }
-
-        // Delay just expired - use the overshoot as effective dt this tick.
-        effectiveDeltaTime = -play.delay;
-        play.delay = 0;
+      const clock = advancePlayClock(play, deltaTime);
+      if (clock === undefined) {
+        continue;
       }
-
-      const previousElapsed = play.elapsed;
-      play.elapsed += effectiveDeltaTime;
-      const expired = play.elapsed >= play.duration;
-
-      // On the final (partial) tick, emit only for the slice inside the play's duration, so the last
-      // fraction and the accumulator remainder still spawn instead of being dropped on removal.
-      const emitDeltaTime = expired
-        ? Math.max(0, play.duration - previousElapsed)
-        : effectiveDeltaTime;
+      const { previousElapsed, emitDeltaTime, expired } = clock;
       const carried = play.accumulator;
-      const gained = play.rate * (play.over === "distance" ? speed * emitDeltaTime : emitDeltaTime);
+      const rate = play.scaled ? play.rate * this.spawnScale() : play.rate;
+      const gained = rate * (play.over === "distance" ? speed * emitDeltaTime : emitDeltaTime);
       play.accumulator += gained;
       const particlesToSpawn = Math.floor(play.accumulator);
 
@@ -1148,6 +1198,65 @@ export class FXEmitter extends Object3D {
     }
   }
 
+  /**
+   * Takes on quality `level` for this tick: the simulation's level, the cast shadow (only where
+   * its depth material was built), and whether `minQuality` shows the emitter - hidden, it clears
+   * its particles once.
+   */
+  private applyQuality(level: FXQualityLevel): void {
+    this.level = level;
+    this.driver.setQuality(qualityIndex(level));
+    this.mesh.castShadow = this.mesh.customDepthMaterial !== undefined && qualityCastsShadow(level);
+    const shown = qualityReaches(level, this.minQuality);
+    if (!shown && this.shown) {
+      this.settle();
+    }
+    this.shown = shown;
+  }
+
+  /** The share of authored births spawned at the current quality level: all of them for a
+   *  ribbon. */
+  private spawnScale(): number {
+    return this.strips.has("ribbon") ? 1 : qualitySpawnScale(fxGetQuality());
+  }
+
+  /**
+   * A hidden emitter's tick (see {@link minQuality}): its plays and delayed bursts run their time
+   * out without a birth, so one that ended while hidden does not resume when the emitter shows.
+   */
+  private runOutHiddenSchedule(deltaTime: number): void {
+    this.dueBirths.length = 0;
+    if (deltaTime <= 0) {
+      return;
+    }
+    for (let i = this.pendingBursts.length - 1; i >= 0; i -= 1) {
+      const pending = this.pendingBursts[i];
+      pending.delay -= deltaTime;
+      if (pending.delay <= 0) {
+        this.pendingBursts.splice(i, 1);
+      }
+    }
+    for (let i = this.activePlays.length - 1; i >= 0; i -= 1) {
+      if (advancePlayClock(this.activePlays[i], deltaTime)?.expired === true) {
+        this.activePlays.splice(i, 1);
+      }
+    }
+  }
+
+  /**
+   * Leaves the particles, trail and ribbon out of the frame while the emitter is settled, so three
+   * sends no draw call for them, the shadow pass included. Their materials are hidden, not their
+   * meshes: three compiles a hidden material ahead as well (see `FXEffect.compile`), and a mesh
+   * without a draw stays hidden (see `particleMeshParts`).
+   */
+  private drawOnlyWhileUnsettled(): void {
+    const drawn = !this.settled;
+    (this.mesh.material as Material).visible = drawn;
+    for (const strip of this.strips.all) {
+      (strip.mesh.material as Material).visible = drawn;
+    }
+  }
+
   private readonly onRendering = (deltaTime: number): void => {
     this.tick(deltaTime);
     this.afterTick();
@@ -1157,14 +1266,16 @@ export class FXEmitter extends Object3D {
   // next tick reads is that frame's, so its view is captured now. A sorted emitter then readies its
   // particles for the draw, sorting on the frames its fraction picks.
   private afterTick(): void {
+    this.drawOnlyWhileUnsettled();
     if (this.cameraView !== undefined && this.camera !== undefined) {
       this.cameraView.capture(this.camera);
     }
-    if (this.sort === undefined || this.isSettled) {
+    if (this.sort === undefined || this.isSettled || !this.shown) {
       return;
     }
     // `fraction` is public, so clamped here: above 1 it would grow the accumulator unbounded.
-    this.sortingAccumulator += Math.min(Math.max(this.sort.fraction, 0), 1);
+    this.sortingAccumulator +=
+      Math.min(Math.max(this.sort.fraction, 0), 1) * qualitySortScale(this.level);
     let cameraWorldPosition: Vector3 | undefined;
     if (this.sortingAccumulator >= 1) {
       this.sortingAccumulator -= 1;
@@ -1200,6 +1311,49 @@ const DEAD_HANDLER = -1;
 const NO_OP = (): void => undefined;
 
 const ZERO_VECTOR: readonly number[] = [0, 0, 0];
+
+/** A play the emitter runs: what {@link FXEmitter.play} started, and how far it has got. */
+interface FXActivePlay {
+  readonly handler: number;
+  readonly rate: number;
+  readonly over: FXEmissionBasis;
+  readonly duration: number;
+  elapsed: number;
+  accumulator: number;
+  delay: number;
+  readonly origin: FXBirthOrigin | undefined;
+  /** Whether the quality level thins its rate (`FXEmitterPlayOptions.scaleByQuality`). */
+  readonly scaled: boolean;
+}
+
+/** One tick of a play's clock (see {@link advancePlayClock}), reused for every play. */
+const playClock = { previousElapsed: 0, emitDeltaTime: 0, expired: false };
+
+/**
+ * Moves `play`'s clock on by a tick of `deltaTime`: its delay first, then its elapsed time.
+ * `undefined` while it is still delayed. Otherwise its elapsed time before the tick, how long it
+ * emitted in the tick, and whether it ran out. On its last tick it emits only for the slice inside
+ * its duration, so the last fraction and the accumulator remainder still spawn.
+ */
+function advancePlayClock(play: FXActivePlay, deltaTime: number): typeof playClock | undefined {
+  let effectiveDeltaTime = deltaTime;
+  if (play.delay > 0) {
+    play.delay -= deltaTime;
+    if (play.delay > 0) {
+      return undefined;
+    }
+    effectiveDeltaTime = -play.delay;
+    play.delay = 0;
+  }
+  const previousElapsed = play.elapsed;
+  play.elapsed += effectiveDeltaTime;
+  playClock.previousElapsed = previousElapsed;
+  playClock.expired = play.elapsed >= play.duration;
+  playClock.emitDeltaTime = playClock.expired
+    ? Math.max(0, play.duration - previousElapsed)
+    : effectiveDeltaTime;
+  return playClock;
+}
 
 /** A birth from somewhere else than the emitter's pose: its full pose, and what it inherits. Only
  *  such a birth inherits from a particle - one at the emitter's pose takes the defaults. */

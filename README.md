@@ -32,25 +32,24 @@ the timeline.
   </tr>
 </table>
 
-Every effect above is an editor preset. To open one, press `Ctrl+Space`, pick it on the **Content**
-screen and press **Load**.
+Every effect above plays on the [examples page](https://jango-git.github.io/sparcoon/).
 
 > **0.x.** The export format still changes, so an effect plays only on the runtime minor version it
-> was exported for. After updating the runtime, export your effects again. The editor opens projects
-> from every earlier version.
+> was exported for. After updating the runtime, export your effects again.
 
 ## Features
 
 - Effects made of particle emitters and meshes under a shared timeline.
 - Billboard and mesh particles, several meshes in one emitter, particle trails and ribbons.
-- Random points on the surface of a mesh, evenly by area, as a shape of the effect or on a mesh of
-  your scene, a skinned one in its current pose.
+- Random points on the surface of a mesh, as a shape of the effect or on a mesh of your scene, a
+  skinned one in its current pose.
 - Collisions with planes, boxes, spheres, cones, signed distance fields (SDF) baked from meshes and
   the depth of the rendered scene.
 - Particle birth and death events for reactions between emitters and for listeners in your code,
   with attribute inheritance.
 - Soft particles, scene lighting and shadows.
 - GPU simulation.
+- Quality levels for weaker devices, switched without recompiling.
 
 ## Requirements
 
@@ -67,8 +66,7 @@ screen and press **Load**.
   the CPU otherwise. three dropped WebGL1 in 0.163, so a WebGL1 device needs three 0.157-0.162.
 - `WebGPURenderer` is not supported. An effect given one, or drawn by one, throws an error. If the
   bundler maps `three` to `three/webgpu`, the import of sparcoon fails, because that build has no
-  `UniformsLib`. WebGPU support will be added if users of the editor ask for it, or once mobile
-  playables no longer target WebGL1 devices. To ask for it, open an
+  `UniformsLib`. To ask for WebGPU support, open an
   [issue](https://github.com/jango-git/sparcoon/issues).
 - Neither the runtime nor the export calls `eval` or `new Function`, so effects run under a CSP that
   forbids code generation.
@@ -129,10 +127,9 @@ effect.addEventListener("drained", () => effect.dispose());
 effect.play({ loop: false });
 ```
 
-`"drained"` arrives only if the longest particle lifetime is known - in the editor, a Lifetime node
-with its min and max typed in. If the lifetime comes from a graph or a parameter, the editor warns
-about it, and you stop such an effect yourself, waiting out the particle lifetime after
-`"finished"`.
+If the editor could not tell an emitter's longest particle lifetime, `"drained"` does not arrive
+once that emitter has spawned. The editor warns about such an emitter in its behavior graph. Stop
+such an effect yourself, waiting out the particle lifetime after `"finished"`.
 
 ### Pool
 
@@ -175,10 +172,9 @@ await effect.compile(renderer, camera, scene);
 scene.add(effect);
 ```
 
-An emitter simulated on the GPU also runs programs that sparcoon builds itself, not three. Creating
-the effect sends them off to build without waiting for them, and the first simulation step waits
-only for one that has not finished. `compile()` waits for them too. `simulationReady()` waits for
-them alone, for a game that compiles three's programs itself:
+`compile()` also waits for the programs of the GPU simulation and the GPU sort, which three does
+not build. `simulationReady()` waits for them alone, for a game that compiles three's programs
+itself:
 
 ```ts
 await renderer.compileAsync(scene, camera);
@@ -199,9 +195,7 @@ await effect.simulationReady();
 - If the effect draws into a post-processing buffer, set that render target on the renderer before
   `compile()`.
 - Shadow pass shaders are not compiled ahead.
-- Three deletes a shader together with the last material using it, and sparcoon deletes a
-  simulation program together with the last effect using it. An effect built after every earlier
-  one was disposed compiles again.
+- An effect built after every earlier copy of it was disposed compiles again.
 
 ## Driving it from code
 
@@ -235,6 +229,7 @@ if (sparks) {
 ```
 
 - `origin` sets the birth point and velocity, and rotation and scale come from the emitter.
+- Below the `"high"` quality level a burst and a play are thinned (see [Quality](#quality)).
 
 ### Particle births and deaths
 
@@ -246,8 +241,8 @@ const stopListening = shells?.onParticleEvent("death", (death) => {
 shells?.onParticleEvent("birth", (birth) => playLaunch(birth.position));
 ```
 
-- Only a CPU emitter reports births and deaths (`reportsParticleEvents`). The editor moves reaction
-  sources to the CPU itself.
+- Only a CPU emitter reports births and deaths (`reportsParticleEvents`). The source of a reaction
+  simulates on the CPU if the emitter reacting to it is built at the current quality level.
 - Listeners run after every emitter of the world has ticked: in one frame deaths first, then
   births.
 - A birth is reported at the position its spawn chose, with the velocity of the emitter or of the
@@ -271,9 +266,7 @@ if (sparks?.sort !== undefined) {
   has no `sort`, and the fraction of one with it can be changed. It sorts from the emitter's
   `camera`, which can be changed too.
 - An emitter with a trail or a ribbon, or one that does not draw its particles, does not sort.
-- On the GPU a sort compares every slot with every other, so its cost grows with the square of the
-  capacity. A sorted GPU emitter also copies its particles into a texture on every frame they
-  change.
+- On the GPU the cost of a sort grows with the square of the capacity.
 - An emitter's capacity is set in the editor and does not grow. A new particle takes the next slot
   even if a live one is there, so the capacity has to cover the emission rate times the lifetime.
 - `particleCount`, `particleCapacity` and `particleOverflowCount` show the occupancy. A nonzero
@@ -298,6 +291,41 @@ function frame(deltaSeconds: number): void {
 ```
 
 `world.dispose()` disposes every effect of the world.
+
+## Quality
+
+One quality level, `"low"`, `"medium"` or `"high"`, holds for every effect of the library. Picking
+it for the device is up to the game. Set it before creating effects:
+
+```ts
+import { fxSetQuality } from "sparcoon";
+
+fxSetQuality(isWeakDevice ? "low" : "high");
+const effect = new MyEffect(assets, { renderer, camera });
+
+fxSetQuality("medium"); // later, if frames run long
+```
+
+|                                            | `"high"` | `"medium"` | `"low"` |
+| ------------------------------------------ | -------- | ---------- | ------- |
+| Births of bursts and plays                 | all      | 0.6        | 0.3     |
+| Sorts                                      | all      | 0.5        | 0.25    |
+| Emitters and meshes shown from `"medium"`  | yes      | yes        | no      |
+| Emitters and meshes shown only at `"high"` | yes      | no         | no      |
+| Shadows cast                               | yes      | yes        | no      |
+
+- A change applies from the next frame and compiles nothing.
+- An effect created at a level does not build the emitters and meshes shown only above it, and an
+  effect created at `"low"` builds no shadows. Raising the level later does not bring them back, and
+  `getEmitter` and `getMesh` return `undefined` for an emitter or mesh that was not built.
+- A burst is thinned to no fewer than one particle. An emitter that draws a ribbon is not thinned,
+  since its particles are the ribbon's points. For a spawn of your own that follows another
+  emitter's particles, which are thinned already, pass `{ scaleByQuality: false }` to `burst` or
+  `play`.
+- Below the level an emitter is shown from, its particles are cleared and it spawns none. Its
+  plays and delayed bursts run out their time meanwhile. A mesh below its level hides its material, so its own
+  `visible` stays yours. Both levels can be changed in code through `minQuality`.
+- The capacity of an emitter is the same at every level.
 
 ## Scene
 
@@ -341,7 +369,6 @@ renderer.render(scene, camera);
 - Without depth, Depth Fade draws hard edges and Depth Sample finds no surface. Depth Fade also
   draws hard edges into the target that owns the camera's depth.
 - Do not give a camera the depth of a target another camera draws the effects into.
-- Depth Fade works only in blending mode (`blending`).
 - Logarithmic and reversed depth buffers are not supported.
 
 Collisions with the depth have rules of their own:
@@ -349,8 +376,7 @@ Collisions with the depth have rules of their own:
 - They run only in the GPU simulation, on WebGL2. On Baseline and in the CPU simulation Depth
   Sample finds no surface.
 - A tick reads the depth of the frame rendered before it, so collisions lag one frame behind the
-  scene. Move the camera before `FXWorld.update`, not between it and `renderer.render`. The
-  simulation reads the depth with the camera as it stood after the tick before.
+  scene. Move the camera before `FXWorld.update`, not between it and `renderer.render`.
 - The camera's whole view has to fill the depth texture. A view drawn into a part of the target
   (a viewport smaller than the target) is not supported.
 - Only what the depth holds collides: opaque surfaces in view. Particles off screen, behind the
@@ -417,9 +443,9 @@ function sdfFromSlices(image: HTMLImageElement, width: number, height: number, d
 }
 ```
 
-- Keep `image.data` after loading. The CPU simulation reads it, and the GPU simulation uploads its
-  own copy, filtered linearly.
-- Only the simulation reads the field. Materials do not.
+- Keep `image.data` after loading. The simulation reads the texels from it.
+- The texture's filter and wrap settings are ignored. Both simulations sample it trilinearly,
+  clamped to its edges.
 
 ### Mesh variants
 
@@ -470,15 +496,10 @@ inverse bind matrix as well, which its points are not taken through.
 - A point's velocity is its move from the previous place and pose to the current one over the
   simulation time between them, the move of the whole mesh included. It is zero before a second
   pose, and once the pose has gone unchanged for twice its last interval (a mesh standing still, a
-  hidden mesh, a paused animation). The runtime keeps the previous pose, for a skinned mesh a copy
-  of its bone matrices and a texture of its own on the GPU, only for an effect that reads the
-  velocity.
-- Points are drawn by the areas of the unposed triangles, so a stretched part of a pose gets fewer
-  points per area and a squashed part more.
+  hidden mesh, a paused animation).
 - Morph targets do not move the surface.
-- The surface's triangles are read when the effect is built, the place and pose on every step.
-- A mesh serves as the geometry wherever the effect also draws or samples it as a shape, so the
-  effect asks for it once.
+- A change to the geometry after the effect is built does not reach it. The place and pose are
+  read on every step.
 
 ## Checks
 
@@ -491,17 +512,12 @@ inverse bind matrix as well, which its points are not taken through.
 
 ## The `sparcoon/editor` entry point
 
-An unstable API for tools that build emitters and meshes from artifacts directly. The editor's
-preview uses it, and it is not needed for playing effects.
+An unstable API for tools that build emitters and meshes from artifacts directly. It is not needed
+for playing effects.
 
 ## The `sparcoon/helpers` entry point
 
-The functions and GLSL sources compiled code calls by name: the CPU simulation's math and noise,
-and the helpers its shaders link. Exported effects import it themselves, and a bundle keeps one copy
-of each helper for all of them. A game does not call it.
-
-The GLSL helpers in `src/helpers/glsl.ts` are generated from `scripts/glsl`. After changing them,
-run `npm run generate`.
+The code exported effects share. They import it themselves, and a game does not call it.
 
 ## Development
 
@@ -511,6 +527,9 @@ npm run build
 npm test
 npm run lint
 ```
+
+The GLSL helpers in `src/helpers/glsl.ts` are generated from `scripts/glsl`. After changing them,
+run `npm run generate`.
 
 When reporting a bug, attach a minimal reproduction and the editor project `.json`.
 

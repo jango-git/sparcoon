@@ -1,3 +1,4 @@
+import type { Material } from "three";
 import { afterEach, describe, expect, it } from "vitest";
 
 import type { FXParticleKernelArtifact } from "../../src/artifact/FXArtifact";
@@ -7,7 +8,7 @@ import type { FXFromArtifactsOptions } from "../../src/emitter/FXFromArtifactsOp
 import { FXWorld } from "../../src/world/FXWorld";
 import { behaviorArtifact, unlitArtifact } from "../helpers/artifacts";
 import { effectSpec, emitterSpec, TestEffect } from "../helpers/effectSpecs";
-import { tickEmitter } from "../helpers/internals";
+import { particlesOf, renderFrame, ribbonOf, tickEmitter } from "../helpers/internals";
 import { callsNamed, mockRenderer } from "../helpers/mockWebGL";
 
 const KERNEL: FXParticleKernelArtifact = {
@@ -185,5 +186,27 @@ describe('FXEffect "drained"', () => {
       world.update(0.25);
     }
     expect(drains()).toBe(0);
+  });
+});
+
+describe("a settled emitter in the frame", () => {
+  /** Whether three draws `target`'s particles: their material is visible. */
+  const drawn = (target: FXEmitter): boolean => (particlesOf(target).material as Material).visible;
+
+  it("sends no draw call while settled, and draws again from its next birth", () => {
+    const target = emitter(0.5, { maxLifetime: 0.5, ribbon: { render: unlitArtifact() } });
+    const ribbon = ribbonOf(target);
+    renderFrame(target, 0.25);
+    expect(drawn(target)).toBe(false);
+    expect((ribbon.mesh.material as Material).visible).toBe(false);
+    target.burst(2);
+    renderFrame(target, 0.25);
+    expect(drawn(target)).toBe(true);
+    expect((ribbon.mesh.material as Material).visible).toBe(true);
+    for (let i = 0; i < 6; i++) {
+      renderFrame(target, 0.25);
+    }
+    expect(target.isSettled).toBe(true);
+    expect(drawn(target)).toBe(false);
   });
 });

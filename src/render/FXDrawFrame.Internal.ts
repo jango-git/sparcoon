@@ -2,12 +2,13 @@ import type { Object3D } from "three";
 
 import type { FXObjectMotionTracker } from "../emitter/FXObjectMotion.Internal.js";
 import { sampleObjectMotion } from "../emitter/FXObjectMotionSample.Internal.js";
+import { fxGetQuality, qualityIndex } from "../quality/FXQuality.js";
 import type { FXDrawInputs } from "./FXDrawInputs.js";
 
 /** {@link FXDrawInputs} a ticking owner fills in place each tick, allocating nothing. */
 export type FXDrawFrame = { -readonly [K in keyof FXDrawInputs]: FXDrawInputs[K] };
 
-/** A fresh {@link FXDrawFrame}: the clock at 0, the identity pose, at rest. */
+/** A fresh {@link FXDrawFrame}: the clock at 0, the identity pose, at rest, at the current quality. */
 export function createDrawFrame(): FXDrawFrame {
   return {
     time: 0,
@@ -16,12 +17,14 @@ export function createDrawFrame(): FXDrawFrame {
     objectVelocity: [0, 0, 0],
     objectAngularVelocity: [0, 0, 0],
     seed: 0,
+    quality: qualityIndex(fxGetQuality()),
   };
 }
 
 /**
  * Fills `frame` with this tick's draw inputs for `object`, a single drawn object posed by its own
- * `matrixWorld`: the clock, the pose and the motion `tracker` samples from it, and its `seed`.
+ * `matrixWorld`: the clock, the pose and the motion `tracker` samples from it, its `seed` and the
+ * `quality` it is drawn at.
  * Returns `frame`.
  */
 export function fillObjectDrawFrame(
@@ -31,6 +34,7 @@ export function fillObjectDrawFrame(
   time: number,
   deltaTime: number,
   seed: number,
+  quality: number,
 ): FXDrawFrame {
   const motion = sampleObjectMotion(tracker, object, deltaTime);
   frame.time = time;
@@ -39,6 +43,7 @@ export function fillObjectDrawFrame(
   frame.objectVelocity = motion.velocity;
   frame.objectAngularVelocity = motion.angularVelocity;
   frame.seed = seed;
+  frame.quality = quality;
   return frame;
 }
 

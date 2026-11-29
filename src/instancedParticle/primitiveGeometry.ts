@@ -17,7 +17,7 @@ import type {
  * Carries standard `position`/`uv`/`normal` + index so the geometry-agnostic vertex epilogue can
  * transform real mesh vertices. `"plane"` is the unit XY quad (+Z normal) used for billboards, and
  * `"octagon"` the same quad with its corners cut (see {@link buildOctagonGeometry}).
- * The result is transient - the caller copies its attributes and discards it.
+ * Every call builds a new geometry, which the caller owns.
  */
 export function buildPrimitiveGeometry(primitive: FXGeometryPrimitive): BufferGeometry {
   switch (primitive) {

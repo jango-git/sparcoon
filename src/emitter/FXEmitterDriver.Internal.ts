@@ -89,6 +89,8 @@ export interface FXEmitterDriver {
    *  an object surface's pose - on by `deltaTime`. Every tick, a paused or settled one too, before
    *  any birth. */
   advance(deltaTime: number): void;
+  /** The quality level its simulation runs at from its next call on (see `FXDrawInputs.quality`). */
+  setQuality(quality: number): void;
   /** Runs before this tick's scheduled bursts/plays: JS updates every existing slot, then ages
    *  it; GPU starts gathering this tick's spawns into its pass. */
   beginTick(deltaTime: number, transform: FXEmitterTransform): void;

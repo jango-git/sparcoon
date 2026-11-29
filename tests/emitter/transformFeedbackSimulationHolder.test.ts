@@ -13,6 +13,7 @@ import type { FXParticleKernelArtifact } from "../../src/artifact/FXArtifact";
 import {
   FX_TRANSFORM_FEEDBACK_CAPACITY_UNIFORM,
   FX_TRANSFORM_FEEDBACK_DELTA_TIME_UNIFORM,
+  FX_TRANSFORM_FEEDBACK_QUALITY_UNIFORM,
   FX_TRANSFORM_FEEDBACK_RAND_SEED_UNIFORM,
   FX_TRANSFORM_FEEDBACK_SCENE_DEPTH_UNIFORM,
   FX_TRANSFORM_FEEDBACK_SPAWN_ID_BASE_UNIFORM,
@@ -261,6 +262,27 @@ describe("FXTransformFeedbackSimulationHolder", () => {
       const bindVaoIndex = names.indexOf("bindVertexArray");
       expect(useProgramIndex).toBeGreaterThanOrEqual(0);
       expect(useProgramIndex).toBeLessThan(bindVaoIndex);
+    } finally {
+      mesh.destroy();
+      holder.destroy();
+    }
+  });
+
+  it("passes the quality level it simulates at", () => {
+    const mock = mockRenderer();
+    const { uniforms } = mock.gl;
+    const holder = new FXTransformFeedbackSimulationHolder(mock.renderer, minimalArtifact());
+    const mesh = meshFor(mock, holder);
+    try {
+      holder.quality = 1;
+      holder.tick(
+        mesh,
+        1 / 30,
+        { start: 0, count: 0 },
+        IDENTITY_EMITTER_TRANSFORM,
+        NOTHING_INHERITED,
+      );
+      expect(uniforms.get(FX_TRANSFORM_FEEDBACK_QUALITY_UNIFORM)).toBe(1);
     } finally {
       mesh.destroy();
       holder.destroy();
