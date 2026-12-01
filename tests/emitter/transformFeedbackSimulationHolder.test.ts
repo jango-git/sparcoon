@@ -1,10 +1,13 @@
 import {
+  Bone,
   BufferAttribute,
   BufferGeometry,
   DepthTexture,
   Mesh,
   MeshBasicMaterial,
   PerspectiveCamera,
+  Skeleton,
+  SkinnedMesh,
   WebGLRenderTarget,
 } from "three";
 import { describe, expect, it, vi } from "vitest";
@@ -21,6 +24,7 @@ import {
   FX_TRANSFORM_FEEDBACK_SPAWN_RANGE_START_UNIFORM,
 } from "../../src/behaviorTransformFeedbackLayout";
 import { FXCameraView } from "../../src/emitter/FXCameraView.Internal";
+import { FXObjectPoseRegistry } from "../../src/emitter/FXObjectPose.Internal";
 import type { FXSurfaceTable } from "../../src/emitter/FXSurfaceTable.Internal";
 import { FXTransformFeedbackSimulationHolder } from "../../src/emitter/FXTransformFeedbackSimulationHolder";
 import type { FXVolumeTable } from "../../src/emitter/FXVolumeTable.Internal";
@@ -30,6 +34,9 @@ import { flushStateResets } from "../../src/render/FXDeferredStateReset.Internal
 import { IDENTITY_EMITTER_TRANSFORM, NOTHING_INHERITED } from "../helpers/artifacts";
 import { callsNamed, type MockRenderer, mockRenderer } from "../helpers/mockWebGL";
 import { allViews } from "../helpers/slots";
+
+/** The poses of the meshes of the scene the holders of these tests sample. */
+const poses = new FXObjectPoseRegistry();
 
 // The mock context proves the JS-side orchestration: call order (useProgram before bindVertexArray,
 // RASTERIZER_DISCARD and transform feedback strictly bracketing the draw, three's state reset owed), the
@@ -72,7 +79,7 @@ describe("FXTransformFeedbackSimulationHolder", () => {
   it("declares transformFeedbackVaryings before linking the program", () => {
     const mock = mockRenderer();
     const { calls } = mock.gl;
-    const holder = new FXTransformFeedbackSimulationHolder(mock.renderer, minimalArtifact());
+    const holder = new FXTransformFeedbackSimulationHolder(mock.renderer, minimalArtifact(), poses);
     try {
       const names = calls.map((call) => call.name);
       expect(names.indexOf("transformFeedbackVaryings")).toBeLessThan(names.indexOf("linkProgram"));
@@ -84,7 +91,7 @@ describe("FXTransformFeedbackSimulationHolder", () => {
   it("captures the kernel's outputs interleaved into one buffer", () => {
     const mock = mockRenderer();
     const { calls } = mock.gl;
-    const holder = new FXTransformFeedbackSimulationHolder(mock.renderer, minimalArtifact());
+    const holder = new FXTransformFeedbackSimulationHolder(mock.renderer, minimalArtifact(), poses);
     try {
       const varyings = calls.find((call) => call.name === "transformFeedbackVaryings");
       expect(varyings?.args.slice(1)).toEqual([
@@ -98,7 +105,7 @@ describe("FXTransformFeedbackSimulationHolder", () => {
 
   it("reads no status, log or uniform of the program until its first pass", () => {
     const mock = mockRenderer();
-    const holder = new FXTransformFeedbackSimulationHolder(mock.renderer, minimalArtifact());
+    const holder = new FXTransformFeedbackSimulationHolder(mock.renderer, minimalArtifact(), poses);
     const mesh = meshFor(mock, holder);
     try {
       for (const name of ["getShaderParameter", "getProgramParameter", "getUniformLocation"]) {
@@ -128,7 +135,11 @@ describe("FXTransformFeedbackSimulationHolder", () => {
     (_shader, failCompile) => {
       const error = vi.spyOn(console, "error").mockImplementation(() => undefined);
       const mock = mockRenderer({ failCompile });
-      const holder = new FXTransformFeedbackSimulationHolder(mock.renderer, minimalArtifact());
+      const holder = new FXTransformFeedbackSimulationHolder(
+        mock.renderer,
+        minimalArtifact(),
+        poses,
+      );
       const mesh = meshFor(mock, holder);
       try {
         expect(holder.program.failure).toBeUndefined();
@@ -162,11 +173,11 @@ describe("FXTransformFeedbackSimulationHolder", () => {
     };
     const tooManyComponents = mockRenderer({ maxFeedbackComponents: 5 });
     expect(
-      () => new FXTransformFeedbackSimulationHolder(tooManyComponents.renderer, twoBuffers),
+      () => new FXTransformFeedbackSimulationHolder(tooManyComponents.renderer, twoBuffers, poses),
     ).toThrow(/writes 6 components per particle.*at most 5/);
     const tooManyInputs = mockRenderer({ maxVertexAttribs: 1 });
     expect(
-      () => new FXTransformFeedbackSimulationHolder(tooManyInputs.renderer, twoBuffers),
+      () => new FXTransformFeedbackSimulationHolder(tooManyInputs.renderer, twoBuffers, poses),
     ).toThrow(/reads 2 buffers.*1 vertex inputs/);
     // A slot past WebGL's 255-byte vertex stride: 64 floats (within the 64 components) is 256 bytes.
     const wide: FXParticleKernelArtifact = {
@@ -175,7 +186,7 @@ describe("FXTransformFeedbackSimulationHolder", () => {
       transformFeedbackVaryings: Array.from({ length: 16 }, (_, index) => `out_b${String(index)}`),
     };
     const roomy = mockRenderer({ maxVertexAttribs: 32 });
-    expect(() => new FXTransformFeedbackSimulationHolder(roomy.renderer, wide)).toThrow(
+    expect(() => new FXTransformFeedbackSimulationHolder(roomy.renderer, wide, poses)).toThrow(
       /256 bytes.*at most 255/,
     );
     expect(callsNamed(tooManyComponents.gl, "linkProgram")).toEqual([]);
@@ -193,7 +204,7 @@ describe("FXTransformFeedbackSimulationHolder", () => {
       ],
       transformFeedbackVaryings: ["out_position", "out_lifecycle", "out_glow"],
     };
-    const holder = new FXTransformFeedbackSimulationHolder(mock.renderer, artifact);
+    const holder = new FXTransformFeedbackSimulationHolder(mock.renderer, artifact, poses);
     const mesh = meshFor(mock, holder);
     try {
       calls.length = 0;
@@ -219,7 +230,7 @@ describe("FXTransformFeedbackSimulationHolder", () => {
         [0, null],
       ]);
     } finally {
-      mesh.destroy();
+      mesh.destroy(false);
       holder.destroy();
     }
   });
@@ -227,7 +238,7 @@ describe("FXTransformFeedbackSimulationHolder", () => {
   it("brackets the draw with beginTransformFeedback/endTransformFeedback and RASTERIZER_DISCARD, in order", () => {
     const mock = mockRenderer();
     const { calls } = mock.gl;
-    const holder = new FXTransformFeedbackSimulationHolder(mock.renderer, minimalArtifact());
+    const holder = new FXTransformFeedbackSimulationHolder(mock.renderer, minimalArtifact(), poses);
     const mesh = meshFor(mock, holder);
     try {
       calls.length = 0;
@@ -263,7 +274,7 @@ describe("FXTransformFeedbackSimulationHolder", () => {
       expect(useProgramIndex).toBeGreaterThanOrEqual(0);
       expect(useProgramIndex).toBeLessThan(bindVaoIndex);
     } finally {
-      mesh.destroy();
+      mesh.destroy(false);
       holder.destroy();
     }
   });
@@ -271,7 +282,7 @@ describe("FXTransformFeedbackSimulationHolder", () => {
   it("passes the quality level it simulates at", () => {
     const mock = mockRenderer();
     const { uniforms } = mock.gl;
-    const holder = new FXTransformFeedbackSimulationHolder(mock.renderer, minimalArtifact());
+    const holder = new FXTransformFeedbackSimulationHolder(mock.renderer, minimalArtifact(), poses);
     const mesh = meshFor(mock, holder);
     try {
       holder.quality = 1;
@@ -284,7 +295,7 @@ describe("FXTransformFeedbackSimulationHolder", () => {
       );
       expect(uniforms.get(FX_TRANSFORM_FEEDBACK_QUALITY_UNIFORM)).toBe(1);
     } finally {
-      mesh.destroy();
+      mesh.destroy(false);
       holder.destroy();
     }
   });
@@ -292,7 +303,7 @@ describe("FXTransformFeedbackSimulationHolder", () => {
   it("advances the rand seed every tick and passes through dt/spawn-range uniforms", () => {
     const mock = mockRenderer();
     const { uniforms } = mock.gl;
-    const holder = new FXTransformFeedbackSimulationHolder(mock.renderer, minimalArtifact());
+    const holder = new FXTransformFeedbackSimulationHolder(mock.renderer, minimalArtifact(), poses);
     const mesh = meshFor(mock, holder);
     try {
       holder.tick(
@@ -323,7 +334,7 @@ describe("FXTransformFeedbackSimulationHolder", () => {
       // Advanced by the previous tick's spawn count (2) - never reset between ticks.
       expect(uniforms.get(FX_TRANSFORM_FEEDBACK_SPAWN_ID_BASE_UNIFORM)).toBe(2);
     } finally {
-      mesh.destroy();
+      mesh.destroy(false);
       holder.destroy();
     }
   });
@@ -338,7 +349,7 @@ describe("FXTransformFeedbackSimulationHolder", () => {
       ],
       transformFeedbackVaryings: ["out_position", "out_lifecycle"],
     };
-    const holder = new FXTransformFeedbackSimulationHolder(mock.renderer, artifact);
+    const holder = new FXTransformFeedbackSimulationHolder(mock.renderer, artifact, poses);
     const mesh = meshFor(mock, holder);
     try {
       const readBefore = mesh.readBuffer();
@@ -356,7 +367,7 @@ describe("FXTransformFeedbackSimulationHolder", () => {
       expect(mesh.readBuffer()).toBe(writeBefore);
       expect(mesh.writeBuffer()).toBe(readBefore);
     } finally {
-      mesh.destroy();
+      mesh.destroy(false);
       holder.destroy();
     }
   });
@@ -366,7 +377,7 @@ describe("FXTransformFeedbackSimulationHolder", () => {
     // never allocates a third) - this proves the swap is a genuine two-state flip sustained over
     // real usage, not something that happens to work once and then leaks/allocates further.
     const mock = mockRenderer();
-    const holder = new FXTransformFeedbackSimulationHolder(mock.renderer, minimalArtifact());
+    const holder = new FXTransformFeedbackSimulationHolder(mock.renderer, minimalArtifact(), poses);
     const mesh = meshFor(mock, holder);
     try {
       const bufferA = mesh.readBuffer();
@@ -389,7 +400,7 @@ describe("FXTransformFeedbackSimulationHolder", () => {
         );
       }
     } finally {
-      mesh.destroy();
+      mesh.destroy(false);
       holder.destroy();
     }
   });
@@ -397,7 +408,7 @@ describe("FXTransformFeedbackSimulationHolder", () => {
   it("spawn() seeds only its range: releases transform feedback before copying, never swaps", () => {
     const mock = mockRenderer();
     const { calls, uniforms } = mock.gl;
-    const holder = new FXTransformFeedbackSimulationHolder(mock.renderer, minimalArtifact());
+    const holder = new FXTransformFeedbackSimulationHolder(mock.renderer, minimalArtifact(), poses);
     const mesh = meshFor(mock, holder);
     try {
       const read = mesh.readBuffer();
@@ -433,7 +444,7 @@ describe("FXTransformFeedbackSimulationHolder", () => {
       );
       expect(uniforms.get(FX_TRANSFORM_FEEDBACK_SPAWN_ID_BASE_UNIFORM)).toBe(4);
     } finally {
-      mesh.destroy();
+      mesh.destroy(false);
       holder.destroy();
     }
   });
@@ -441,7 +452,7 @@ describe("FXTransformFeedbackSimulationHolder", () => {
   it("uploads each pass's inherited values as whole vec4s, zero-padded", () => {
     const mock = mockRenderer();
     const { calls } = mock.gl;
-    const holder = new FXTransformFeedbackSimulationHolder(mock.renderer, minimalArtifact());
+    const holder = new FXTransformFeedbackSimulationHolder(mock.renderer, minimalArtifact(), poses);
     const mesh = meshFor(mock, holder);
     const uploaded = (): number[][] =>
       callsNamed(mock.gl, "uniform4fv").map((call) => [...(call.args[1] as Float32Array)]);
@@ -466,15 +477,15 @@ describe("FXTransformFeedbackSimulationHolder", () => {
       // Nothing to inherit still uploads one whole vec4: the uniform is declared at least that long.
       expect(uploaded()).toEqual([[0, 0, 0, 0]]);
     } finally {
-      mesh.destroy();
+      mesh.destroy(false);
       holder.destroy();
     }
   });
 
   it("shares one program with every holder of the same kernel, deleted with the last", () => {
     const mock = mockRenderer();
-    const first = new FXTransformFeedbackSimulationHolder(mock.renderer, minimalArtifact());
-    const second = new FXTransformFeedbackSimulationHolder(mock.renderer, minimalArtifact());
+    const first = new FXTransformFeedbackSimulationHolder(mock.renderer, minimalArtifact(), poses);
+    const second = new FXTransformFeedbackSimulationHolder(mock.renderer, minimalArtifact(), poses);
     expect(callsNamed(mock.gl, "linkProgram")).toHaveLength(1);
 
     first.destroy();
@@ -494,10 +505,10 @@ describe("FXTransformFeedbackSimulationHolder", () => {
     it("uploads a surface once and binds it to its texture unit every pass", () => {
       const mock = mockRenderer();
       const { calls } = mock.gl;
-      const first = new FXTransformFeedbackSimulationHolder(mock.renderer, sampling(), {
+      const first = new FXTransformFeedbackSimulationHolder(mock.renderer, sampling(), poses, {
         u_s: { kind: "surface", table },
       });
-      const second = new FXTransformFeedbackSimulationHolder(mock.renderer, sampling(), {
+      const second = new FXTransformFeedbackSimulationHolder(mock.renderer, sampling(), poses, {
         u_s: { kind: "surface", table },
       });
       const mesh = meshFor(mock, first);
@@ -529,7 +540,7 @@ describe("FXTransformFeedbackSimulationHolder", () => {
         second.destroy();
         expect(mock.gl.liveTextures.size).toBe(0);
       } finally {
-        mesh.destroy();
+        mesh.destroy(false);
       }
     });
 
@@ -537,7 +548,7 @@ describe("FXTransformFeedbackSimulationHolder", () => {
       const mock = mockRenderer({ maxVertexTextureUnits: 0 });
       expect(
         () =>
-          new FXTransformFeedbackSimulationHolder(mock.renderer, sampling(), {
+          new FXTransformFeedbackSimulationHolder(mock.renderer, sampling(), poses, {
             u_s: { kind: "surface", table },
           }),
       ).toThrow(/texture units/);
@@ -559,12 +570,12 @@ describe("FXTransformFeedbackSimulationHolder", () => {
       const rock = new Mesh(baseQuad());
       rock.position.x = 3;
       rock.updateMatrixWorld();
-      const holder = new FXTransformFeedbackSimulationHolder(mock.renderer, sampling(), {
+      const holder = new FXTransformFeedbackSimulationHolder(mock.renderer, sampling(), poses, {
         u_o: { kind: "objectSurface", table, mesh: rock },
       });
       const mesh = meshFor(mock, holder);
       try {
-        holder.advance(1 / 60);
+        poses.read(1 / 60);
         holder.tick(
           mesh,
           1 / 60,
@@ -579,7 +590,92 @@ describe("FXTransformFeedbackSimulationHolder", () => {
         expect(entries?.[12]).toBe(3);
       } finally {
         holder.destroy();
-        mesh.destroy();
+        mesh.destroy(false);
+      }
+    });
+  });
+  describe("skinned mesh surfaces", () => {
+    const table: FXSurfaceTable = { data: new Float32Array(13 * 4), texels: 13 };
+    const sampling = (moving: boolean): FXParticleKernelArtifact => ({
+      ...minimalArtifact(),
+      vertexSource: [
+        "#version 300 es",
+        "uniform highp sampler2D u_k;",
+        "uniform highp sampler2D u_k_bones;",
+        "uniform highp sampler2D u_k_previousBones;",
+        "uniform vec4 u_k_object[12];",
+        "void main(){}",
+      ].join("\n"),
+      skinnedSurfaces: { u_k: "arm" },
+      ...(moving ? { movingSurfaces: ["u_k"] } : {}),
+    });
+    const arm = (): SkinnedMesh => {
+      const mesh = new SkinnedMesh(baseQuad());
+      const root = new Bone();
+      const tip = new Bone();
+      root.add(tip);
+      mesh.add(root);
+      mesh.updateMatrixWorld(true);
+      mesh.bind(new Skeleton([root, tip]));
+      mesh.skeleton.update();
+      return mesh;
+    };
+    const uploads = (mock: MockRenderer): number => callsNamed(mock.gl, "texSubImage2D").length;
+
+    it("keeps one texture of a pose's bone matrices for every holder, uploaded once per change", () => {
+      const mock = mockRenderer();
+      const { calls } = mock.gl;
+      const skinned = arm();
+      const resources = { u_k: { kind: "skinnedSurface", table, mesh: skinned } } as const;
+      const still = new FXTransformFeedbackSimulationHolder(
+        mock.renderer,
+        sampling(false),
+        poses,
+        resources,
+      );
+      const moving = new FXTransformFeedbackSimulationHolder(
+        mock.renderer,
+        sampling(true),
+        poses,
+        resources,
+      );
+      const mesh = meshFor(mock, still);
+      const pass = (holder: FXTransformFeedbackSimulationHolder): void => {
+        holder.tick(
+          mesh,
+          1 / 60,
+          { start: 0, count: 0 },
+          IDENTITY_EMITTER_TRANSFORM,
+          NOTHING_INHERITED,
+        );
+      };
+      try {
+        /* The table, the bone matrices and those of the previous pose. */
+        expect(callsNamed(mock.gl, "texStorage2D")).toHaveLength(3);
+
+        calls.length = 0;
+        pass(still);
+        expect(uploads(mock)).toBe(1);
+        pass(still);
+        expect(uploads(mock)).toBe(1);
+
+        skinned.skeleton.bones[1].rotation.z = 0.5;
+        skinned.updateMatrixWorld(true);
+        skinned.skeleton.update();
+        poses.read(1 / 60);
+        calls.length = 0;
+        pass(still);
+        expect(uploads(mock)).toBe(1);
+        /* The current matrices are up to date for it: only the previous ones are new. */
+        pass(moving);
+        expect(uploads(mock)).toBe(2);
+
+        still.destroy();
+        expect(mock.gl.liveTextures.size).toBe(3);
+        moving.destroy();
+        expect(mock.gl.liveTextures.size).toBe(0);
+      } finally {
+        mesh.destroy(false);
       }
     });
   });
@@ -603,7 +699,7 @@ describe("FXTransformFeedbackSimulationHolder", () => {
     it("uploads a volume as a filtered R8 3D texture and binds it beside a surface", () => {
       const mock = mockRenderer();
       const { context } = mock.gl;
-      const holder = new FXTransformFeedbackSimulationHolder(mock.renderer, sampling(), {
+      const holder = new FXTransformFeedbackSimulationHolder(mock.renderer, sampling(), poses, {
         u_s: { kind: "surface", table: surface },
         u_v: { kind: "volume", table },
       });
@@ -644,7 +740,7 @@ describe("FXTransformFeedbackSimulationHolder", () => {
         expect(mock.gl.uniforms.get("u_s")).toBe(0);
         expect(mock.gl.uniforms.get("u_v")).toBe(1);
       } finally {
-        mesh.destroy();
+        mesh.destroy(false);
         holder.destroy();
       }
       expect(mock.gl.liveTextures.size).toBe(0);
@@ -654,7 +750,7 @@ describe("FXTransformFeedbackSimulationHolder", () => {
       const mock = mockRenderer({ max3DTextureSize: 3 });
       expect(
         () =>
-          new FXTransformFeedbackSimulationHolder(mock.renderer, sampling(), {
+          new FXTransformFeedbackSimulationHolder(mock.renderer, sampling(), poses, {
             u_s: { kind: "surface", table: surface },
             u_v: { kind: "volume", table },
           }),
@@ -709,6 +805,7 @@ describe("FXTransformFeedbackSimulationHolder", () => {
       const holder = new FXTransformFeedbackSimulationHolder(
         mock.renderer,
         reading(),
+        poses,
         { u_s: { kind: "surface", table: surface } },
         view,
       );
@@ -726,7 +823,7 @@ describe("FXTransformFeedbackSimulationHolder", () => {
         expect(matrices).toContainEqual(view.viewProjection.elements);
         expect(matrices).toContainEqual(view.inverseViewProjection.elements);
       } finally {
-        mesh.destroy();
+        mesh.destroy(false);
         holder.destroy();
       }
     });
@@ -738,6 +835,7 @@ describe("FXTransformFeedbackSimulationHolder", () => {
       const holder = new FXTransformFeedbackSimulationHolder(
         mock.renderer,
         reading(),
+        poses,
         {
           u_s: { kind: "surface", table: surface },
         },
@@ -759,7 +857,7 @@ describe("FXTransformFeedbackSimulationHolder", () => {
         fxSetCameraDepth(camera, undefined);
         expect(flags()).toEqual([0]);
       } finally {
-        mesh.destroy();
+        mesh.destroy(false);
         holder.destroy();
       }
     });
@@ -771,6 +869,7 @@ describe("FXTransformFeedbackSimulationHolder", () => {
           new FXTransformFeedbackSimulationHolder(
             mock.renderer,
             reading(),
+            poses,
             { u_s: { kind: "surface", table: surface } },
             new FXCameraView(),
           ),
@@ -780,9 +879,9 @@ describe("FXTransformFeedbackSimulationHolder", () => {
 
     it("refuses a kernel reading the scene depth without a view", () => {
       const mock = mockRenderer();
-      expect(() => new FXTransformFeedbackSimulationHolder(mock.renderer, reading())).toThrow(
-        /reads the scene depth/,
-      );
+      expect(
+        () => new FXTransformFeedbackSimulationHolder(mock.renderer, reading(), poses),
+      ).toThrow(/reads the scene depth/);
       expect(callsNamed(mock.gl, "linkProgram")).toEqual([]);
     });
   });

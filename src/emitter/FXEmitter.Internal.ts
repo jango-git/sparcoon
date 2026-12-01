@@ -185,7 +185,7 @@ export interface FXParticleEvent {
   /**
    * `[x, y, z]` per second, in world space: at a birth, the velocity of the pose it was born from
    * (the emitter's motion, or a spawn origin's velocity); at a death, how far it moved over its
-   * last tick - relative to the emitter, for an emitter that simulates in its own space.
+   * last tick, the move of an emitter that simulates in its own space included.
    */
   readonly velocity: readonly number[];
   /**

@@ -74,19 +74,41 @@ export function acquireGeometrySource(
   customGeometries: Readonly<Record<string, BufferGeometry>>,
 ): FXGeometryLease {
   if (source === undefined || source.type === "primitive") {
-    return ownedLease(buildPrimitiveGeometry(source?.primitive ?? "plane"));
+    return builtLease(buildPrimitiveGeometry(source?.primitive ?? "plane"));
   }
   if (source.type === "custom") {
     const custom = customGeometries[source.external] as BufferGeometry | undefined;
     return custom === undefined
-      ? ownedLease(buildPrimitiveGeometry("plane"))
-      : { geometry: custom, release: () => undefined };
+      ? builtLease(buildPrimitiveGeometry("plane"))
+      : { geometry: custom, disposesGeometry: false, release: () => undefined };
   }
   return source.acquire(
     source.externals.map((name) => customGeometries[name] as BufferGeometry | undefined),
   );
 }
 
-function ownedLease(geometry: BufferGeometry): FXGeometryLease {
-  return { geometry, release: () => geometry.dispose() };
+/**
+ * Throws when a geometry of the app's that `source` draws has no `position` attribute, naming it.
+ * A missing `uv` or `normal` draws as zero. `subject` names the caller in the error.
+ */
+export function assertDrawableGeometrySource(
+  source: FXGeometrySource | undefined,
+  customGeometries: Readonly<Record<string, BufferGeometry>>,
+  subject: string,
+): void {
+  if (source === undefined || source.type === "primitive") {
+    return;
+  }
+  const names = source.type === "custom" ? [source.external] : source.externals;
+  for (const name of names) {
+    const geometry = customGeometries[name] as BufferGeometry | undefined;
+    if (geometry !== undefined && !geometry.hasAttribute("position")) {
+      throw new Error(`${subject}: geometry "${name}" has no positions`);
+    }
+  }
+}
+
+/** The lease of a geometry built for it alone. */
+function builtLease(geometry: BufferGeometry): FXGeometryLease {
+  return { geometry, disposesGeometry: true, release: () => geometry.dispose() };
 }

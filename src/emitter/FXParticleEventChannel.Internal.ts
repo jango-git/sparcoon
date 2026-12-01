@@ -27,6 +27,8 @@ export class FXParticleEventChannel {
   private readonly event: { position: number[]; velocity: number[]; slot: Float32Array };
   /** One vector of a recorded event, turned into the world before it is queued. */
   private readonly world: number[] = [0, 0, 0];
+  /** The particle's position of a recorded event: in the simulation space, then in the world. */
+  private readonly point: number[] = [0, 0, 0];
 
   /** `watch` starts (a sink) or stops (`undefined`) the driver's reports of this kind. */
   constructor(
@@ -119,18 +121,18 @@ export class FXParticleEventChannel {
     velocityY,
     velocityZ,
   ) => {
-    const { pending, world, simulation } = this;
+    const { pending, world, point, simulation } = this;
+    const position = offset + this.positionOffset;
+    point[0] = slots[position];
+    point[1] = slots[position + 1];
+    point[2] = slots[position + 2];
     world[0] = velocityX;
     world[1] = velocityY;
     world[2] = velocityZ;
-    simulation.directionToWorld(world);
+    simulation.velocityToWorld(world, point);
     pending.push(world[0], world[1], world[2]);
-    const position = offset + this.positionOffset;
-    world[0] = slots[position];
-    world[1] = slots[position + 1];
-    world[2] = slots[position + 2];
-    simulation.pointToWorld(world);
-    pending.push(world[0], world[1], world[2]);
+    simulation.pointToWorld(point);
+    pending.push(point[0], point[1], point[2]);
     const end = offset + this.event.slot.length;
     for (let field = offset; field < end; field += 1) {
       pending.push(slots[field]);

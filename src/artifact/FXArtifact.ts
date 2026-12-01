@@ -37,18 +37,24 @@ export type FXSimulationSpace = "world" | "emitter";
  * `worldMatrix` (column-major mat4, 16 floats, read through the shared `world-matrix` node) takes
  * the emitter's frame into the simulation space - its `matrixWorld` in a world-space emitter, and in
  * an emitter-space one the pose the call spawns from relative to the emitter's current pose (the
- * identity for a birth at that pose). `velocity`/`angularVelocity` are the emitter's linear/angular
- * velocity (units and radians per second) in the simulation space, read through the
- * `object-velocity`/`object-angular-velocity` nodes. `simulationMatrix` takes the simulation space
- * into the world: the identity in a world-space emitter, its current `matrixWorld` in an
- * emitter-space one. The whole argument is optional - a graph reading none of these never touches
- * it - but each field, once passed, is always fully populated.
+ * identity for a birth at that pose). `velocity`/`angularVelocity` are the linear/angular velocity
+ * (units and radians per second) of that pose in the simulation space, read through the
+ * `object-velocity`/`object-angular-velocity` nodes: the emitter's own in a world-space emitter,
+ * and in an emitter-space one how the pose moves against the emitter, zero for a birth at its
+ * pose. `simulationMatrix` takes the simulation space into the world: the identity in a
+ * world-space emitter, its current `matrixWorld` in an emitter-space one. `simulationMotion`
+ * (column-major mat4) is how the simulation space itself moves through the world, in its own axes:
+ * `(simulationMotion * vec4(point, 1)).xyz` is the velocity of its point `point`, zero in a
+ * world-space emitter. A velocity measured in the world is that much less in the simulation space.
+ * The whole argument is optional - a graph reading none of these never touches it - but each
+ * field, once passed, is always fully populated.
  */
 export interface FXEmitterTransform {
   readonly worldMatrix: readonly number[];
   readonly velocity: readonly number[];
   readonly angularVelocity: readonly number[];
   readonly simulationMatrix: readonly number[];
+  readonly simulationMotion: readonly number[];
 }
 
 /**
@@ -91,6 +97,11 @@ export type FXGeometryPrimitive = "plane" | "octagon" | "box" | "sphere";
 /** A geometry an emitter or mesh draws, and how to let go of it. */
 export interface FXGeometryLease {
   readonly geometry: BufferGeometry;
+  /**
+   * Whether {@link release} would dispose the geometry now: one built for this lease, or a shared
+   * one no other lease holds. Never for an app-supplied geometry.
+   */
+  readonly disposesGeometry: boolean;
   /**
    * Disposes a geometry built for this lease, and a shared one once no lease holds it any more. An
    * app-supplied geometry is the app's, never disposed. Called once, when the geometry is no

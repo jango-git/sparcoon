@@ -6,6 +6,7 @@ import type {
   SkinnedMesh,
 } from "three";
 
+import { geometryVersions } from "../instancedParticle/FXMeshGeometry.Internal.js";
 import {
   FX_SKINNED_SURFACE_TEXELS_PER_TRIANGLE,
   FX_SURFACE_HEADER_TEXELS,
@@ -123,12 +124,7 @@ function surfaceTableOf(
   kind: FXSurfaceTableKind,
   subject: string,
 ): FXSurfaceTable {
-  const versions = [
-    versionOf(geometry.getIndex()),
-    ...["position", ...kind.attributes].map((attribute) =>
-      versionOf(geometry.getAttribute(attribute)),
-    ),
-  ].join(",");
+  const versions = geometryVersions(geometry, ["position", ...kind.attributes]);
   const known = kind.tables.get(geometry);
   if (known?.versions === versions) {
     return known.table;
@@ -136,13 +132,6 @@ function surfaceTableOf(
   const table = buildSurfaceTable(geometry, name, kind, subject);
   kind.tables.set(geometry, { versions, table });
   return table;
-}
-
-function versionOf(attribute: FXVertexAttribute | null | undefined): number {
-  if (attribute === null || attribute === undefined) {
-    return -1;
-  }
-  return "isInterleavedBufferAttribute" in attribute ? attribute.data.version : attribute.version;
 }
 
 /**

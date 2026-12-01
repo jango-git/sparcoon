@@ -51,16 +51,21 @@ export function simulationSpaceGLSL(render: FXRenderArtifact): FXSimulationSpace
 
 /**
  * The uniforms three sets on every program but declares in the vertex prefix only, and the
- * simulation matrix, which only an emitter-space render's graph reads: each declared only where a
- * stage's code reads it, so a render pays for none it does not use. In the fragment stage at the
- * vertex stage's precision (highp) where the fragment stage has it, so the two declarations link.
+ * simulation matrix and motion, which only an emitter-space render's graph reads: each declared
+ * only where a stage's code reads it, so a render pays for none it does not use. In the fragment
+ * stage at the vertex stage's precision (highp) where the fragment stage has it, so the two
+ * declarations link.
  */
 const ON_USE_UNIFORMS: Readonly<Record<"vertex" | "fragment", readonly [string, string][]>> = {
-  vertex: [["mat4", "fxSimulationMatrix"]],
+  vertex: [
+    ["mat4", "fxSimulationMatrix"],
+    ["mat4", "fxSimulationMotion"],
+  ],
   fragment: [
     ["mat4", "modelViewMatrix"],
     ["mat3", "normalMatrix"],
     ["mat4", "fxSimulationMatrix"],
+    ["mat4", "fxSimulationMotion"],
   ],
 };
 

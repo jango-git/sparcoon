@@ -19,80 +19,11 @@ export interface FXObjectMotion {
   readonly angularVelocity: FXObjectVec3;
 }
 
-const ZERO_VEC3: FXObjectVec3 = [0, 0, 0];
-const ZERO_MOTION: FXObjectMotion = { velocity: ZERO_VEC3, angularVelocity: ZERO_VEC3 };
-
 /** Below this rotation angle (radians) the axis is numerically undefined - report no spin. */
 const MIN_ANGLE = 1e-6;
 
 function clamp(value: number, min: number, max: number): number {
   return Math.min(Math.max(value, min), max);
-}
-
-/** Hamilton product `a * b` (applies `b`'s rotation first, then `a`'s - three's convention). */
-function multiplyQuat(a: FXObjectQuat, b: FXObjectQuat): FXObjectQuat {
-  const [ax, ay, az, aw] = a;
-  const [bx, by, bz, bw] = b;
-  return [
-    aw * bx + ax * bw + ay * bz - az * by,
-    aw * by - ax * bz + ay * bw + az * bx,
-    aw * bz + ax * by - ay * bx + az * bw,
-    aw * bw - ax * bx - ay * by - az * bz,
-  ];
-}
-
-/** Inverse of a *unit* quaternion (conjugate) - `Matrix4.decompose` always yields one. */
-function invertUnitQuat(q: FXObjectQuat): FXObjectQuat {
-  return [-q[0], -q[1], -q[2], q[3]];
-}
-
-/**
- * World-space angular velocity (axis * rad/s) for the rotation from `previous` to `current`.
- * Composed in world order (`current * previous^-1`: undo `previous`, then apply `current`), so
- * it reads directly in world axes - matching the linear `velocity` this module also derives.
- */
-function angularVelocityBetween(
-  current: FXObjectQuat,
-  previous: FXObjectQuat,
-  deltaTime: number,
-): FXObjectVec3 {
-  const delta = multiplyQuat(current, invertUnitQuat(previous));
-  // `q` and `-q` represent the same rotation; without this flip a small rotation can land on
-  // the "long way around" (w < 0), reporting an angle near 2*pi instead of near 0.
-  const w = delta[3] < 0 ? -delta[3] : delta[3];
-  const sign = delta[3] < 0 ? -1 : 1;
-  const angle = 2 * Math.acos(clamp(w, -1, 1));
-  if (angle < MIN_ANGLE) {
-    return ZERO_VEC3;
-  }
-  const x = delta[0] * sign;
-  const y = delta[1] * sign;
-  const z = delta[2] * sign;
-  const axisLength = Math.hypot(x, y, z);
-  if (axisLength < MIN_ANGLE) {
-    return ZERO_VEC3;
-  }
-  const rate = angle / deltaTime;
-  return [(x / axisLength) * rate, (y / axisLength) * rate, (z / axisLength) * rate];
-}
-
-/** `current`'s world velocity/angular velocity relative to `previous`, `deltaTime` seconds apart. */
-function diffPose(
-  current: FXObjectPose,
-  previous: FXObjectPose,
-  deltaTime: number,
-): FXObjectMotion {
-  const velocity: FXObjectVec3 = [
-    (current.position[0] - previous.position[0]) / deltaTime,
-    (current.position[1] - previous.position[1]) / deltaTime,
-    (current.position[2] - previous.position[2]) / deltaTime,
-  ];
-  const angularVelocity = angularVelocityBetween(
-    current.quaternion,
-    previous.quaternion,
-    deltaTime,
-  );
-  return { velocity, angularVelocity };
 }
 
 /**
@@ -102,22 +33,78 @@ function diffPose(
  * teleport spike from wherever the object was last posed.
  */
 export class FXObjectMotionTracker {
-  private previous: FXObjectPose | undefined;
+  /** The pose of the last sample: its position, then its quaternion. */
+  private readonly previous = new Float64Array(7);
+  private hasPrevious = false;
+  /** The one motion every sample returns, refilled in place. */
+  private readonly velocity: [number, number, number] = [0, 0, 0];
+  private readonly angularVelocity: [number, number, number] = [0, 0, 0];
+  private readonly motion: FXObjectMotion = {
+    velocity: this.velocity,
+    angularVelocity: this.angularVelocity,
+  };
 
-  /** The motion arriving at `pose` over the last `deltaTime` seconds; `deltaTime <= 0` (paused) reports zero. */
+  /**
+   * The motion arriving at `pose` over the last `deltaTime` seconds; `deltaTime <= 0` (paused)
+   * reports zero. `pose` is copied, and the motion returned is valid until the next call.
+   */
   public sample(pose: FXObjectPose, deltaTime: number): FXObjectMotion {
-    const previous = this.previous;
-    // Always record the latest pose, even on a zero/negative-deltaTime or first call, so a paused
-    // frame's teleport is not mistaken for a spike on the next real tick.
-    this.previous = pose;
-    if (previous === undefined || deltaTime <= 0) {
-      return ZERO_MOTION;
+    const { previous, velocity, angularVelocity } = this;
+    const { position, quaternion } = pose;
+    velocity.fill(0);
+    angularVelocity.fill(0);
+    if (this.hasPrevious && deltaTime > 0) {
+      for (let axis = 0; axis < 3; axis += 1) {
+        velocity[axis] = (position[axis] - previous[axis]) / deltaTime;
+      }
+      this.spinFrom(quaternion, deltaTime);
     }
-    return diffPose(pose, previous, deltaTime);
+    /* Always the latest pose, on a paused or first call too, so a paused frame's teleport is not
+       mistaken for a spike on the next real tick. */
+    previous[0] = position[0];
+    previous[1] = position[1];
+    previous[2] = position[2];
+    previous[3] = quaternion[0];
+    previous[4] = quaternion[1];
+    previous[5] = quaternion[2];
+    previous[6] = quaternion[3];
+    this.hasPrevious = true;
+    return this.motion;
   }
 
   /** Drops the stored baseline, so the next `sample()` reports zero motion instead of a restart spike. */
   public reset(): void {
-    this.previous = undefined;
+    this.hasPrevious = false;
+  }
+
+  /**
+   * Writes the world-space angular velocity (axis * rad/s) of the rotation from the previous
+   * quaternion to `current`. Composed in world order (`current * previous^-1`: undo the previous,
+   * then apply the current), so it reads in world axes like the linear velocity. The previous
+   * quaternion is a unit one (`Matrix4.decompose` always yields one), so its conjugate inverts it.
+   */
+  private spinFrom(current: FXObjectQuat, deltaTime: number): void {
+    const { previous } = this;
+    const [ax, ay, az, aw] = current;
+    const bx = -previous[3];
+    const by = -previous[4];
+    const bz = -previous[5];
+    const bw = previous[6];
+    const x = aw * bx + ax * bw + ay * bz - az * by;
+    const y = aw * by - ax * bz + ay * bw + az * bx;
+    const z = aw * bz + ax * by - ay * bx + az * bw;
+    const w = aw * bw - ax * bx - ay * by - az * bz;
+    /* `q` and `-q` are one rotation: without the flip a small one could read as the long way
+       around (w < 0), an angle near 2*pi instead of near 0. */
+    const sign = w < 0 ? -1 : 1;
+    const angle = 2 * Math.acos(clamp(w * sign, -1, 1));
+    const axisLength = Math.hypot(x, y, z);
+    if (angle < MIN_ANGLE || axisLength < MIN_ANGLE) {
+      return;
+    }
+    const rate = (angle / deltaTime / axisLength) * sign;
+    this.angularVelocity[0] = x * rate;
+    this.angularVelocity[1] = y * rate;
+    this.angularVelocity[2] = z * rate;
   }
 }

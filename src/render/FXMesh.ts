@@ -2,7 +2,10 @@ import { type BufferGeometry, type Material, Mesh } from "three";
 
 import type { FXGeometryLease, FXRenderArtifact } from "../artifact/FXArtifact.js";
 import { FXObjectMotionTracker } from "../emitter/FXObjectMotion.Internal.js";
-import { acquireGeometrySource } from "../instancedParticle/primitiveGeometry.js";
+import {
+  acquireGeometrySource,
+  assertDrawableGeometrySource,
+} from "../instancedParticle/primitiveGeometry.js";
 import {
   assertQualityLevel,
   fxGetQuality,
@@ -112,16 +115,25 @@ export class FXMesh extends Mesh {
   ): FXMesh {
     const minQuality = options.minQuality ?? "low";
     assertQualityLevel(minQuality, "FXMesh.fromArtifact.options.minQuality");
+    const geometries = options.geometries ?? {};
+    assertDrawableGeometrySource(render.geometry, geometries, "FXMesh.fromArtifact");
     const driver = new FXMeshMaterial(render, options.textures);
-    const geometryLease = acquireGeometrySource(render.geometry, options.geometries ?? {});
     const depthMaterial =
       (options.castShadow ?? false) && qualityCastsShadow(fxGetQuality())
         ? driver.buildThreeDepthMaterial()
         : undefined;
+    let material: Material;
+    try {
+      material = driver.buildThreeMaterial();
+    } catch (error) {
+      depthMaterial?.dispose();
+      throw error;
+    }
+    /* Last of what can throw, so a failed build holds no lease on a shared geometry. */
     const mesh = new FXMesh(
-      geometryLease,
+      acquireGeometrySource(render.geometry, geometries),
       driver,
-      driver.buildThreeMaterial(),
+      material,
       depthMaterial,
       minQuality,
       world,

@@ -86,10 +86,6 @@ export interface FXEmitterDriver {
    *   it was seeded from.
    */
   watch(kind: FXParticleEventKind, sink: FXParticleEventSink | undefined): void;
-  /** Moves what the simulation reads that changes with time on its own, not with the particles -
-   *  an object surface's pose - on by `deltaTime`. Every tick, a paused or settled one too, before
-   *  any birth. */
-  advance(deltaTime: number): void;
   /** The quality level its simulation runs at from its next call on (see `FXDrawInputs.quality`). */
   setQuality(quality: number): void;
   /** Runs before this tick's scheduled bursts/plays: JS updates every existing slot, then ages
@@ -136,7 +132,11 @@ export interface FXEmitterDriver {
     reads: Readonly<Record<string, GLTypeInfo>>,
     options: FXRibbonPointOptions,
   ): FXRibbonPoints;
-  destroy(): void;
+  /**
+   * Frees what the driver built. `withBase` says the base geometry it draws with is disposed with
+   * it (see `FXGeometryLease.disposesGeometry`), so its GPU buffers go with the particles'.
+   */
+  destroy(withBase: boolean): void;
 }
 
 /** What a ribbon's points take besides its reads. */

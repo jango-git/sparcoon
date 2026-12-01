@@ -1,8 +1,22 @@
-import { BoxGeometry, BufferGeometry, PlaneGeometry, SphereGeometry } from "three";
+import {
+  BoxGeometry,
+  BufferAttribute,
+  BufferGeometry,
+  InstancedBufferGeometry,
+  PlaneGeometry,
+  SphereGeometry,
+} from "three";
 import { describe, expect, it } from "vitest";
 
 import { fxAcquireVariantGeometry } from "../../src/helpers/fxVariantGeometry";
-import { acquireGeometrySource } from "../../src/instancedParticle/primitiveGeometry";
+import {
+  attachBaseGeometry,
+  disposeBorrowingGeometry,
+} from "../../src/instancedParticle/FXMeshGeometry.Internal";
+import {
+  acquireGeometrySource,
+  assertDrawableGeometrySource,
+} from "../../src/instancedParticle/primitiveGeometry";
 
 function resolve(
   ...args: Parameters<typeof acquireGeometrySource>
@@ -95,5 +109,92 @@ describe("acquireGeometrySource", () => {
     second.release();
     expect(disposed).toBe(1);
     expect(acquireGeometrySource(source, { rock, shard }).geometry).not.toBe(first.geometry);
+  });
+  it("says a lease disposes its geometry for a primitive and for the last lease of variants only", () => {
+    const rock = new BoxGeometry();
+    const source = {
+      type: "variants",
+      externals: ["rock"],
+      acquire: fxAcquireVariantGeometry,
+    } as const;
+    const primitive = acquireGeometrySource({ type: "primitive", primitive: "box" }, {});
+    const custom = acquireGeometrySource({ type: "custom", external: "rock" }, { rock });
+    const first = acquireGeometrySource(source, { rock });
+    const second = acquireGeometrySource(source, { rock });
+    expect(primitive.disposesGeometry).toBe(true);
+    expect(custom.disposesGeometry).toBe(false);
+    expect(first.disposesGeometry).toBe(false);
+    second.release();
+    expect(first.disposesGeometry).toBe(true);
+    first.release();
+    primitive.release();
+  });
+
+  it("merges variants anew once a source's attributes have changed", () => {
+    const rock = new BoxGeometry();
+    const source = {
+      type: "variants",
+      externals: ["rock"],
+      acquire: fxAcquireVariantGeometry,
+    } as const;
+    const before = acquireGeometrySource(source, { rock });
+    rock.getAttribute("position").setX(0, 9);
+    rock.getAttribute("position").needsUpdate = true;
+    const after = acquireGeometrySource(source, { rock });
+    expect(after.geometry).not.toBe(before.geometry);
+    expect(after.geometry.getAttribute("position").getX(0)).toBe(9);
+    before.release();
+    after.release();
+  });
+});
+
+describe("assertDrawableGeometrySource", () => {
+  const rock = new BoxGeometry();
+  const empty = new BufferGeometry();
+
+  it("takes a primitive, an unbound name and a geometry with positions", () => {
+    expect(() => {
+      assertDrawableGeometrySource(undefined, {}, "test");
+      assertDrawableGeometrySource({ type: "custom", external: "missing" }, {}, "test");
+      assertDrawableGeometrySource({ type: "custom", external: "rock" }, { rock }, "test");
+    }).not.toThrow();
+  });
+
+  it("names the geometry without positions, a variant among them", () => {
+    expect(() => {
+      assertDrawableGeometrySource({ type: "custom", external: "empty" }, { empty }, "test");
+    }).toThrow('test: geometry "empty" has no positions');
+    expect(() => {
+      assertDrawableGeometrySource(
+        { type: "variants", externals: ["rock", "empty"], acquire: fxAcquireVariantGeometry },
+        { rock, empty },
+        "test",
+      );
+    }).toThrow(/"empty"/);
+  });
+});
+
+describe("a base geometry on an instanced one", () => {
+  it("borrows only the attributes the base has", () => {
+    const base = new BufferGeometry();
+    base.setAttribute("position", new BufferAttribute(new Float32Array(9), 3));
+    const geometry = new InstancedBufferGeometry();
+    attachBaseGeometry(geometry, base);
+    expect(Object.keys(geometry.attributes)).toEqual(["position"]);
+  });
+
+  it("goes with the instanced geometry or is let go of first, as the caller says", () => {
+    const base = new BoxGeometry();
+    const kept = new InstancedBufferGeometry();
+    attachBaseGeometry(kept, base);
+    disposeBorrowingGeometry(kept, true);
+    expect(kept.getAttribute("position")).toBe(base.getAttribute("position"));
+    expect(kept.getIndex()).toBe(base.getIndex());
+
+    const freed = new InstancedBufferGeometry();
+    attachBaseGeometry(freed, base);
+    disposeBorrowingGeometry(freed, false);
+    expect(Object.keys(freed.attributes)).toEqual([]);
+    expect(freed.getIndex()).toBeNull();
   });
 });

@@ -29,6 +29,7 @@ export const IDENTITY_EMITTER_TRANSFORM: FXEmitterTransform = {
   velocity: [0, 0, 0],
   angularVelocity: [0, 0, 0],
   simulationMatrix: [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1],
+  simulationMotion: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
 };
 
 /** What a birth inherits under a behavior that declares no inherit layout. */
@@ -325,6 +326,7 @@ function placingFields(
           velocity: [...emitter.velocity],
           angularVelocity: [...emitter.angularVelocity],
           simulationMatrix: [...emitter.simulationMatrix],
+          simulationMotion: [...emitter.simulationMotion],
         });
       }
       for (let i = start; i < start + count; i++) {

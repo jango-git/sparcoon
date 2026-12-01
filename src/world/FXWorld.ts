@@ -1,5 +1,8 @@
+import type { Object3D } from "three";
+
 import type { FXEffect } from "../effect/FXEffect.js";
 import { EMITTER_TIME_WRAP_PERIOD } from "../emitter/FXEmitter.Internal.js";
+import { FXObjectPoseRegistry } from "../emitter/FXObjectPose.Internal.js";
 import { flushStateResets } from "../render/FXDeferredStateReset.Internal.js";
 
 /**
@@ -29,6 +32,9 @@ export interface FXWorldObject {
 export class FXWorld {
   private static defaultInstance: FXWorld | undefined;
 
+  /** @internal The poses of the meshes of the scene its emitters sample, read once per update. */
+  public readonly objectPoses = new FXObjectPoseRegistry();
+
   private readonly objects: FXWorldObject[] = [];
   private readonly effects: FXEffect[] = [];
   private elapsedTime = 0;
@@ -51,8 +57,9 @@ export class FXWorld {
   }
 
   /**
-   * Advances this world by `deltaTime` seconds: every playing effect drives its own timeline and
-   * meshes, then every registered emitter and mesh ticks once, then the particle births and deaths
+   * Advances this world by `deltaTime` seconds: the meshes of the scene its effects sample are read
+   * where they are, every playing effect drives its own timeline and meshes, then every registered
+   * emitter and mesh ticks once, then the particle births and deaths
    * of that tick reach their listeners. Call exactly once per frame, before rendering. A disposed
    * world is a no-op.
    */
@@ -60,6 +67,7 @@ export class FXWorld {
     if (this.disposed) {
       return;
     }
+    this.objectPoses.read(deltaTime);
     for (const effect of this.effects) {
       effect.advanceFrame(deltaTime);
     }
@@ -80,6 +88,16 @@ export class FXWorld {
     for (const object of this.objects) {
       object.afterWorldTick?.();
     }
+  }
+
+  /**
+   * Forgets how `object`, a mesh of the scene an effect samples, moved up to now: its surface is
+   * still until it moves again from where it is. Call it after putting the mesh somewhere else in
+   * one step (a respawn, a teleport), so that particles do not take that step as its velocity. A
+   * no-op for an object no effect of this world samples.
+   */
+  public forgetMotion(object: Object3D): void {
+    this.objectPoses.forget(object);
   }
 
   /**

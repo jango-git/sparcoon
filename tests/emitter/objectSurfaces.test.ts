@@ -1,5 +1,14 @@
-import { Bone, BufferAttribute, BufferGeometry, Matrix3, Mesh, Skeleton, SkinnedMesh } from "three";
-import { describe, expect, it } from "vitest";
+import {
+  Bone,
+  BufferAttribute,
+  BufferGeometry,
+  Matrix3,
+  Matrix4,
+  Mesh,
+  Skeleton,
+  SkinnedMesh,
+} from "three";
+import { afterEach, describe, expect, it } from "vitest";
 
 import type { FXBehaviorArtifact } from "../../src/artifact/FXArtifact";
 import { FXEmitter } from "../../src/emitter/FXEmitter";
@@ -9,9 +18,9 @@ import { objectSurfaceOf, skinnedSurfaceOf } from "../../src/emitter/FXSurfaceTa
 import {
   FX_OBJECT_ENTRIES,
   FX_OBJECT_FRAME,
+  FX_OBJECT_MOTION,
   FX_OBJECT_NORMAL_FRAME,
   FX_OBJECT_PREVIOUS_FRAME,
-  FX_OBJECT_STATE,
   FX_SKINNED_SURFACE_TEXELS_PER_TRIANGLE,
   FX_SURFACE_HEADER_TEXELS,
   FX_SURFACE_SKIN_INDEX_A,
@@ -21,6 +30,7 @@ import {
   FX_SURFACE_VERTEX_A,
   fxObjectInputNames,
 } from "../../src/surfaceTableLayout";
+import { FXWorld } from "../../src/world/FXWorld";
 import { behaviorArtifact, unlitArtifact } from "../helpers/artifacts";
 import { landBirths } from "../helpers/internals";
 
@@ -102,7 +112,23 @@ function sampling(
   };
 }
 
-const STATE = FX_OBJECT_STATE * FX_SURFACE_TEXEL_FLOATS;
+const MOTION = FX_OBJECT_MOTION * FX_SURFACE_TEXEL_FLOATS;
+
+const IDENTITY = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1];
+
+const motionOf = (pose: FXObjectPose): number => pose.entries.value[MOTION];
+
+/** The nine floats of a 3x3 matrix over its largest one, rounded: its columns at any length. */
+function directionsOf(matrix: ArrayLike<number>): number[] {
+  const values = Array.from({ length: 9 }, (_, index) => matrix[index]);
+  const largest = Math.max(...values.map(Math.abs));
+  return values.map((value) => Math.round((value / largest) * 1e5) / 1e5 + 0);
+}
+
+/** {@link directionsOf} the normal frame of `entries`. */
+function directions(entries: Float32Array): number[] {
+  return directionsOf(columns(entries, FX_OBJECT_NORMAL_FRAME, 3, 3));
+}
 
 describe("object surface tables", () => {
   it("writes a skinned mesh's bone indices and weights after its vertices and normals", () => {
@@ -137,107 +163,193 @@ describe("object surface tables", () => {
 });
 
 describe("FXEmitter object surfaces", () => {
-  it("hands the behavior a mesh's table and entries: its world and normal matrices", () => {
-    const seen: Record<string, unknown>[] = [];
-    const mesh = rock();
-    const emitter = FXEmitter.fromArtifacts(sampling("objectSurfaces", "rock", seen), {
-      particles: unlitArtifact(),
-      meshes: { rock: mesh },
-    });
-    try {
-      emitter.burst(1);
-      landBirths(emitter);
-      const [{ entries }] = seen as { entries: Float32Array }[];
-      expect(entries).toHaveLength(FX_OBJECT_ENTRIES * FX_SURFACE_TEXEL_FLOATS);
-      expect(entries[STATE]).toBe(1);
-      expect(columns(entries, FX_OBJECT_FRAME, 4, 4)).toEqual([...mesh.matrixWorld.elements]);
-      const normal = new Matrix3().getNormalMatrix(mesh.matrixWorld).elements;
-      expect(columns(entries, FX_OBJECT_NORMAL_FRAME, 3, 3)).toEqual([...normal]);
-    } finally {
-      emitter.destroy();
+  const worlds: FXWorld[] = [];
+  const world = (): FXWorld => {
+    const made = new FXWorld();
+    worlds.push(made);
+    return made;
+  };
+  afterEach(() => {
+    for (const made of worlds.splice(0)) {
+      made.dispose();
     }
   });
 
-  it("hands the behavior a skinned mesh's table, bone matrices and entries: its bind matrix", () => {
+  it("hands the behavior a mesh's table and entries: its world matrix and normal frame", () => {
+    const seen: Record<string, unknown>[] = [];
+    const mesh = rock();
+    const emitter = FXEmitter.fromArtifacts(
+      sampling("objectSurfaces", "rock", seen),
+      { particles: unlitArtifact(), meshes: { rock: mesh } },
+      world(),
+    );
+    emitter.burst(1);
+    landBirths(emitter);
+    const [{ entries }] = seen as { entries: Float32Array }[];
+    expect(entries).toHaveLength(FX_OBJECT_ENTRIES * FX_SURFACE_TEXEL_FLOATS);
+    expect(columns(entries, FX_OBJECT_FRAME, 4, 4)).toEqual([...mesh.matrixWorld.elements]);
+    const normal = new Matrix3().getNormalMatrix(mesh.matrixWorld);
+    expect(directions(entries)).toEqual(directionsOf(normal.elements));
+  });
+
+  it("hands the behavior a skinned mesh's table, its own copy of the bone matrices and its bind matrix", () => {
     const seen: Record<string, unknown>[] = [];
     const mesh = arm();
-    const emitter = FXEmitter.fromArtifacts(sampling("skinnedSurfaces", "arm", seen), {
-      particles: unlitArtifact(),
-      meshes: { arm: mesh },
-    });
-    try {
-      emitter.burst(1);
-      landBirths(emitter);
-      mesh.skeleton.update();
-      emitter.burst(1);
-      landBirths(emitter);
+    const scene = world();
+    const emitter = FXEmitter.fromArtifacts(
+      sampling("skinnedSurfaces", "arm", seen),
+      { particles: unlitArtifact(), meshes: { arm: mesh } },
+      scene,
+    );
+    emitter.burst(1);
+    landBirths(emitter);
+    const unposed = Float32Array.from((seen[0] as { bones: Float32Array }).bones);
+    mesh.skeleton.bones[1].rotation.z = 0.5;
+    mesh.updateMatrixWorld(true);
+    mesh.skeleton.update();
+    scene.update(0);
+    emitter.burst(1);
+    landBirths(emitter);
 
-      const [unposed, posed] = seen as {
-        table: Float32Array;
-        bones: Float32Array;
-        entries: Float32Array;
-      }[];
-      expect(unposed.table[0]).toBe(1);
-      expect(unposed.bones).toBe(mesh.skeleton.boneMatrices);
-      expect(unposed.entries[STATE]).toBe(0);
-      expect(posed.entries[STATE]).toBe(1);
-      expect(columns(posed.entries, FX_OBJECT_FRAME, 4, 4)).toEqual([...mesh.bindMatrix.elements]);
-    } finally {
-      emitter.destroy();
-    }
+    const [first, posed] = seen as {
+      table: Float32Array;
+      bones: Float32Array;
+      entries: Float32Array;
+    }[];
+    expect(first.table[0]).toBe(1);
+    expect([...unposed]).toEqual([...IDENTITY, ...IDENTITY]);
+    expect(posed.bones).not.toBe(mesh.skeleton.boneMatrices);
+    expect([...posed.bones]).toEqual([...mesh.skeleton.boneMatrices.subarray(0, 32)]);
+    expect(columns(posed.entries, FX_OBJECT_FRAME, 4, 4)).toEqual([...mesh.bindMatrix.elements]);
   });
 
   it("keeps the pose bindings through a value scrub of the same name", () => {
     const seen: Record<string, unknown>[] = [];
     const mesh = arm();
-    const emitter = FXEmitter.fromArtifacts(sampling("skinnedSurfaces", "arm", seen), {
-      particles: unlitArtifact(),
-      meshes: { arm: mesh },
-    });
-    try {
-      emitter.applyValues({ bindings: { [fxObjectInputNames("s").bones]: 7 } });
-      emitter.burst(1);
-      landBirths(emitter);
-      expect(seen[0]["bones"]).toBe(mesh.skeleton.boneMatrices);
-    } finally {
-      emitter.destroy();
-    }
+    const emitter = FXEmitter.fromArtifacts(
+      sampling("skinnedSurfaces", "arm", seen),
+      { particles: unlitArtifact(), meshes: { arm: mesh } },
+      world(),
+    );
+    emitter.applyValues({ bindings: { [fxObjectInputNames("s").bones]: 7 } });
+    emitter.burst(1);
+    landBirths(emitter);
+    expect(seen[0]["bones"]).toBeInstanceOf(Float32Array);
+  });
+
+  it("keeps one pose a mesh for every emitter of a world, until the last one is destroyed", () => {
+    const mesh = rock();
+    const scene = world();
+    const seen: Record<string, unknown>[] = [];
+    const build = (): FXEmitter =>
+      FXEmitter.fromArtifacts(
+        sampling("objectSurfaces", "rock", seen),
+        { particles: unlitArtifact(), meshes: { rock: mesh } },
+        scene,
+      );
+    const first = build();
+    const second = build();
+    const pose = scene.objectPoses.claim(mesh);
+    scene.objectPoses.release(mesh);
+    first.destroy();
+    expect(scene.objectPoses.claim(mesh)).toBe(pose);
+    scene.objectPoses.release(mesh);
+    second.destroy();
+    expect(scene.objectPoses.claim(mesh)).not.toBe(pose);
+    scene.objectPoses.release(mesh);
+  });
+
+  it("reads a pose on the world's clock, which an emitter's prewarm does not move", () => {
+    const mesh = rock();
+    const scene = world();
+    const emitter = FXEmitter.fromArtifacts(
+      { ...sampling("objectSurfaces", "rock", []), movingSurfaces: ["s"] },
+      { particles: unlitArtifact(), meshes: { rock: mesh } },
+      scene,
+    );
+    const pose = scene.objectPoses.claim(mesh);
+    scene.update(0.01);
+    emitter.prewarm(2);
+    mesh.position.x = 3;
+    mesh.updateMatrixWorld(true);
+    scene.update(0.01);
+    expect(motionOf(pose)).toBeCloseTo(1 / 0.01, 6);
+    scene.objectPoses.release(mesh);
+  });
+
+  it("forgets how a mesh moved, so a step it was put through is no velocity", () => {
+    const mesh = rock();
+    const scene = world();
+    FXEmitter.fromArtifacts(
+      { ...sampling("objectSurfaces", "rock", []), movingSurfaces: ["s"] },
+      { particles: unlitArtifact(), meshes: { rock: mesh } },
+      scene,
+    );
+    const pose = scene.objectPoses.claim(mesh);
+    scene.update(0.01);
+    mesh.position.x = 300;
+    mesh.updateMatrixWorld(true);
+    scene.forgetMotion(mesh);
+    scene.update(0.01);
+    expect(motionOf(pose)).toBe(0);
+    mesh.position.x = 301;
+    mesh.updateMatrixWorld(true);
+    scene.update(0.01);
+    expect(motionOf(pose)).toBeCloseTo(1 / 0.01, 6);
+    expect(columns(pose.entries.value, FX_OBJECT_PREVIOUS_FRAME, 4, 4)[12]).toBe(300);
+    scene.objectPoses.release(mesh);
   });
 });
 
 describe("FXObjectPose", () => {
-  /** The pose flag, and the motion. */
-  const posedOf = (pose: FXObjectPose): number => pose.entries.value[STATE];
-  const motionOf = (pose: FXObjectPose): number => pose.entries.value[STATE + 1];
-  const skinnedPose = (mesh: SkinnedMesh, moving: boolean): FXObjectPose =>
-    new FXObjectPose(mesh.bindMatrix, mesh.skeleton, moving);
+  const followed = (mesh: Mesh): FXObjectPose => {
+    const pose = new FXObjectPose(mesh);
+    pose.follow();
+    return pose;
+  };
 
   it("keeps a skinned pose before the latest change, and moves by 1 over the time between them", () => {
     const mesh = arm();
-    const pose = skinnedPose(mesh, true);
+    const pose = followed(mesh);
     mesh.skeleton.update();
-    pose.advance(0.01);
+    pose.read(0.01);
     const first = Float32Array.from(mesh.skeleton.boneMatrices.subarray(0, 32));
     expect(motionOf(pose)).toBe(0);
 
-    pose.advance(0.01);
+    pose.read(0.01);
     mesh.skeleton.bones[1].rotation.z = 0.5;
     mesh.updateMatrixWorld(true);
     mesh.skeleton.update();
-    pose.advance(0.01);
+    pose.read(0.01);
     expect([...pose.previousBones.value]).toEqual([...first]);
+    expect([...pose.bones.value]).toEqual([...mesh.skeleton.boneMatrices.subarray(0, 32)]);
     expect(motionOf(pose)).toBeCloseTo(1 / 0.02, 6);
+  });
+
+  it("counts the changes of each set of bone matrices", () => {
+    const mesh = arm();
+    const pose = followed(mesh);
+    mesh.skeleton.update();
+    pose.read(0.01);
+    const { bonesVersion, previousVersion } = pose;
+    pose.read(0.01);
+    expect(pose.bonesVersion).toBe(bonesVersion);
+    mesh.skeleton.bones[1].rotation.z = 0.5;
+    mesh.updateMatrixWorld(true);
+    mesh.skeleton.update();
+    pose.read(0.01);
+    expect(pose.bonesVersion).toBe(bonesVersion + 1);
+    expect(pose.previousVersion).toBe(previousVersion + 1);
   });
 
   it("moves a mesh by its world matrix, keeping the one before as the previous frame", () => {
     const mesh = rock();
-    const pose = new FXObjectPose(mesh.matrixWorld, undefined, true);
-    pose.advance(0.01);
+    const pose = followed(mesh);
+    pose.read(0.01);
     const first = [...mesh.matrixWorld.elements];
     mesh.position.x = 3;
     mesh.updateMatrixWorld(true);
-    pose.advance(0.01);
-    expect(posedOf(pose)).toBe(1);
+    pose.read(0.01);
     expect(columns(pose.entries.value, FX_OBJECT_PREVIOUS_FRAME, 4, 4)).toEqual(first);
     expect(motionOf(pose)).toBeCloseTo(1 / 0.01, 6);
     expect(pose.previousBones.value).toHaveLength(0);
@@ -245,37 +357,81 @@ describe("FXObjectPose", () => {
 
   it("counts a pose left unchanged for two of its intervals as still", () => {
     const mesh = arm();
-    const pose = skinnedPose(mesh, true);
+    const pose = followed(mesh);
     mesh.skeleton.update();
-    pose.advance(0.01);
+    pose.read(0.01);
     mesh.skeleton.bones[1].rotation.z = 0.5;
     mesh.updateMatrixWorld(true);
     mesh.skeleton.update();
-    pose.advance(0.02);
-    pose.advance(0.04);
+    pose.read(0.02);
+    pose.read(0.04);
     expect(motionOf(pose)).toBeCloseTo(1 / 0.02, 6);
-    pose.advance(0.001);
+    pose.read(0.001);
     expect(motionOf(pose)).toBe(0);
   });
 
   it("keeps no previous pose and no motion for a pose whose velocity no kernel reads", () => {
     const mesh = arm();
-    const pose = skinnedPose(mesh, false);
+    const pose = new FXObjectPose(mesh);
     mesh.skeleton.update();
-    pose.advance(0.01);
+    pose.read(0.01);
     mesh.skeleton.bones[1].rotation.z = 0.5;
     mesh.updateMatrixWorld(true);
     mesh.skeleton.update();
-    pose.advance(0.01);
+    pose.read(0.01);
     expect(pose.previousBones.value).toHaveLength(0);
-    expect(posedOf(pose)).toBe(1);
     expect(motionOf(pose)).toBe(0);
   });
 
-  it("has no pose and no motion while three has not posed the skeleton", () => {
-    const pose = skinnedPose(arm(), true);
-    pose.advance(0.01);
-    expect(posedOf(pose)).toBe(0);
+  it("reads a skeleton three has not posed as the unposed mesh, with no motion into its first pose", () => {
+    const mesh = arm();
+    const pose = followed(mesh);
+    pose.read(0.01);
+    expect([...pose.bones.value]).toEqual([...IDENTITY, ...IDENTITY]);
+    mesh.skeleton.bones[1].rotation.z = 0.5;
+    mesh.updateMatrixWorld(true);
+    mesh.skeleton.update();
+    pose.read(0.01);
     expect(motionOf(pose)).toBe(0);
+  });
+
+  it("takes a detached mesh's world matrix and inverse bind matrix into its bones", () => {
+    const mesh = arm();
+    mesh.bindMode = "detached";
+    mesh.skeleton.bones[1].rotation.z = 0.5;
+    mesh.position.x = 7;
+    mesh.updateMatrixWorld(true);
+    mesh.skeleton.update();
+    const pose = new FXObjectPose(mesh);
+    const placement = new Matrix4().multiplyMatrices(mesh.matrixWorld, mesh.bindMatrixInverse);
+    const expected = [0, 1].flatMap((bone) => [
+      ...placement.clone().multiply(new Matrix4().fromArray(mesh.skeleton.boneMatrices, bone * 16))
+        .elements,
+    ]);
+    pose.bones.value.forEach((value, index) => {
+      expect(value).toBeCloseTo(expected[index], 5);
+    });
+  });
+
+  it("keeps the normals of a mesh flattened along an axis, and its last ones once it collapses", () => {
+    const mesh = rock();
+    mesh.scale.set(1, 0, 1);
+    mesh.updateMatrixWorld(true);
+    const pose = new FXObjectPose(mesh);
+    expect(directions(pose.entries.value)).toEqual([0, 0, 0, 0, 1, 0, 0, 0, 0]);
+    mesh.scale.set(0, 0, 0);
+    mesh.updateMatrixWorld(true);
+    pose.read(0.01);
+    expect(directions(pose.entries.value)).toEqual([0, 0, 0, 0, 1, 0, 0, 0, 0]);
+  });
+
+  it("turns the normal frame of a mirrored mesh as three's normal matrix does", () => {
+    const mesh = rock();
+    mesh.scale.set(-1, 2, 1);
+    mesh.rotation.z = 0.4;
+    mesh.updateMatrixWorld(true);
+    const pose = new FXObjectPose(mesh);
+    const normal = new Matrix3().getNormalMatrix(mesh.matrixWorld);
+    expect(directions(pose.entries.value)).toEqual(directionsOf(normal.elements));
   });
 });

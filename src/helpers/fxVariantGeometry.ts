@@ -1,31 +1,41 @@
 import { BufferAttribute, BufferGeometry, Float32BufferAttribute } from "three";
 
 import type { FXGeometryLease } from "../artifact/FXArtifact.js";
-import { FX_VARIANT_ATTRIBUTE } from "../instancedParticle/FXMeshGeometry.Internal.js";
+import {
+  FX_VARIANT_ATTRIBUTE,
+  geometryVersions,
+} from "../instancedParticle/FXMeshGeometry.Internal.js";
 import { buildPrimitiveGeometry } from "../instancedParticle/primitiveGeometry.js";
+import { FXSharedLeases } from "../miscellaneous/FXSharedLeases.Internal.js";
 
-/** A merged variant geometry and how many leases hold it. */
-interface FXSharedVariants {
-  readonly geometry: BufferGeometry;
-  users: number;
-}
-
-/** Merged variant geometries by the uuids of their sources, in order (`plane` for an unbound one). */
-const sharedVariants = new Map<string, FXSharedVariants>();
+/** Merged variant geometries by their sources in order, each as its uuid and the versions of
+ *  what is merged of it (`plane` for an unbound one). */
+const sharedVariants = new FXSharedLeases<string, BufferGeometry>((geometry) => {
+  geometry.dispose();
+});
 
 const UNBOUND_VARIANT_KEY = "plane";
+
+/** The attributes of a source that reach the merged geometry. */
+const MERGED_ATTRIBUTES = ["position", "normal", "uv"];
 
 /**
  * The geometry of a `"variants"` geometry source (see `FXVariantGeometryAcquire`): `sources` merged
  * by {@link mergeVariantGeometries}, an unbound one as a plane, and shared by every lease of the
- * same sources until the last is released.
+ * same sources as they are now until the last is released. A source whose index or attributes
+ * changed since is merged anew.
  */
 export function fxAcquireVariantGeometry(
   sources: readonly (BufferGeometry | undefined)[],
 ): FXGeometryLease {
-  const key = sources.map((source) => source?.uuid ?? UNBOUND_VARIANT_KEY).join("|");
-  let shared = sharedVariants.get(key);
-  if (shared === undefined) {
+  const key = sources
+    .map((source) =>
+      source === undefined
+        ? UNBOUND_VARIANT_KEY
+        : `${source.uuid}:${geometryVersions(source, MERGED_ATTRIBUTES)}`,
+    )
+    .join("|");
+  const lease = sharedVariants.acquire(key, () => {
     const planes: BufferGeometry[] = [];
     const resolved = sources.map((source) => {
       if (source !== undefined) {
@@ -35,27 +45,19 @@ export function fxAcquireVariantGeometry(
       planes.push(plane);
       return plane;
     });
-    shared = { geometry: mergeVariantGeometries(resolved), users: 0 };
+    const merged = mergeVariantGeometries(resolved);
     for (const plane of planes) {
       plane.dispose();
     }
-    sharedVariants.set(key, shared);
-  }
-  shared.users += 1;
-  const held = shared;
-  let released = false;
+    return merged;
+  });
   return {
-    geometry: held.geometry,
+    geometry: lease.resource,
+    get disposesGeometry(): boolean {
+      return lease.last;
+    },
     release: (): void => {
-      if (released) {
-        return;
-      }
-      released = true;
-      held.users -= 1;
-      if (held.users === 0) {
-        sharedVariants.delete(key);
-        held.geometry.dispose();
-      }
+      lease.release();
     },
   };
 }

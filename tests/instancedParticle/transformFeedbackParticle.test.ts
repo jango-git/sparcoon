@@ -104,7 +104,7 @@ describe("FXTransformFeedbackParticle", () => {
       // Two halves of 64 slots x 7 floats x 4 bytes, zero-filled - and nothing else.
       expect(uploads).toEqual([64 * 7 * 4, 64 * 7 * 4]);
     } finally {
-      mesh.destroy();
+      mesh.destroy(false);
     }
   });
 
@@ -119,7 +119,7 @@ describe("FXTransformFeedbackParticle", () => {
       // Three looks the buffer up through `data`.
       expect(view.data).toBe(view);
     } finally {
-      mesh.destroy();
+      mesh.destroy(false);
     }
   });
 
@@ -135,7 +135,7 @@ describe("FXTransformFeedbackParticle", () => {
       mesh.drop();
       expect(drawn()).toBe(0);
     } finally {
-      mesh.destroy();
+      mesh.destroy(false);
     }
   });
 
@@ -152,7 +152,7 @@ describe("FXTransformFeedbackParticle", () => {
       mesh.drop();
       expect(mesh.nextSlot).toBe(0);
     } finally {
-      mesh.destroy();
+      mesh.destroy(false);
     }
   });
 
@@ -170,7 +170,7 @@ describe("FXTransformFeedbackParticle", () => {
       expect(callsNamed(gl, "bindBuffer").map((call) => call.args[1])).toEqual([...halves, null]);
       expect([mesh.readBuffer(), mesh.writeBuffer()]).toEqual(halves);
     } finally {
-      mesh.destroy();
+      mesh.destroy(false);
     }
   });
 
@@ -194,7 +194,7 @@ describe("FXTransformFeedbackParticle", () => {
       mesh.swapBuffers();
       expect(mesh.readBuffer()).toBe(read);
     } finally {
-      mesh.destroy();
+      mesh.destroy(false);
     }
   });
 
@@ -203,7 +203,7 @@ describe("FXTransformFeedbackParticle", () => {
     const mesh = particle(gl, 32);
     expect(gl.liveBuffers).toEqual(new Set([mesh.readBuffer(), mesh.writeBuffer()]));
 
-    mesh.destroy();
+    mesh.destroy(false);
 
     expect(gl.liveBuffers.size).toBe(0);
   });

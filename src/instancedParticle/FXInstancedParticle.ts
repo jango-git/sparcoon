@@ -14,6 +14,7 @@ import { markRange } from "../render/FXBufferUpload.Internal.js";
 import {
   attachBaseGeometry,
   detachBaseGeometry,
+  disposeBorrowingGeometry,
   remountParticleViews,
 } from "./FXMeshGeometry.Internal.js";
 import type { FXCoreOffsets, FXSlotLayout } from "./FXParticleSlot.js";
@@ -329,11 +330,13 @@ export class FXInstancedParticle extends Mesh {
     this.material = material;
   }
 
-  // Disposes the instanced geometry and the currently mounted material - not the constructor one,
-  // which a live material hot-swap may have replaced and disposed.
-  public destroy(): void {
-    detachBaseGeometry(this.instancedGeometry);
-    this.instancedGeometry.dispose();
+  /**
+   * Disposes the instanced geometry and the currently mounted material - not the constructor one,
+   * which a live material hot-swap may have replaced and disposed. `withBase` says its base
+   * geometry goes with it (see `disposeBorrowingGeometry`).
+   */
+  public destroy(withBase: boolean): void {
+    disposeBorrowingGeometry(this.instancedGeometry, withBase);
     (this.material as Material | undefined)?.dispose();
   }
 

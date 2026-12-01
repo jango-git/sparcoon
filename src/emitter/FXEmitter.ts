@@ -9,7 +9,10 @@ import type {
   FXSimulationSpace,
 } from "../artifact/FXArtifact.js";
 import type { FXSlotLayout } from "../instancedParticle/FXParticleSlot.js";
-import { acquireGeometrySource } from "../instancedParticle/primitiveGeometry.js";
+import {
+  acquireGeometrySource,
+  assertDrawableGeometrySource,
+} from "../instancedParticle/primitiveGeometry.js";
 import {
   assertValidNonNegativeNumber,
   assertValidNumber,
@@ -380,6 +383,7 @@ export class FXEmitter extends Object3D {
     assertQualityLevel(options.minQuality ?? "low", "FXEmitter.fromArtifacts.options.minQuality");
     const space = simulationSpaceOf(behavior);
     assertRenderSpace(options.particles, space, "FXEmitter.fromArtifacts.options.particles");
+    assertDrawableGeometrySource(options.particles?.geometry, options.geometries ?? {}, subject);
     for (const kind of FX_STRIP_KINDS) {
       assertRenderSpace(options[kind]?.render, space, `FXEmitter.fromArtifacts.options.${kind}`);
     }
@@ -425,6 +429,7 @@ export class FXEmitter extends Object3D {
           draw,
           capacity,
           resources: gpuResources,
+          poses: world.objectPoses,
           view: cameraView,
           sorted: options.sort !== undefined,
           simulationSpace: simulationSpaceOf(behavior),
@@ -438,7 +443,7 @@ export class FXEmitter extends Object3D {
       }
     }
     try {
-      driver ??= new FXJSEmitterDriver(behavior, draw, capacity, resources);
+      driver ??= new FXJSEmitterDriver(behavior, draw, capacity, resources, world.objectPoses);
     } catch (error) {
       releaseParticleDraw(draw);
       throw error;
@@ -458,8 +463,7 @@ export class FXEmitter extends Object3D {
         simulationSpaceOf(behavior),
       );
     } catch (error) {
-      driver.destroy();
-      releaseParticleDraw(draw);
+      destroyDriver(driver, draw);
       throw error;
     }
     try {
@@ -531,8 +535,7 @@ export class FXEmitter extends Object3D {
     this.mesh.customDepthMaterial?.dispose();
     this.mesh.customDepthMaterial = undefined;
     this.strips.destroy();
-    this.driver.destroy();
-    releaseParticleDraw(this.particleDraw);
+    destroyDriver(this.driver, this.particleDraw);
 
     this.removeFromParent();
   }
@@ -856,6 +859,11 @@ export class FXEmitter extends Object3D {
       throw new Error("FXEmitter.applyRenderArtifact: an emitter that sorts draws its particles");
     }
     assertRenderSpace(render, this.simulation.space, "FXEmitter.applyRenderArtifact.render");
+    assertDrawableGeometrySource(
+      render?.geometry,
+      options.geometries ?? {},
+      "FXEmitter.applyRenderArtifact",
+    );
     const draw = particleDrawOf(render, options.textures, options.geometries ?? {});
     if (draw !== undefined && render !== undefined) {
       this.carryParameters(draw.material, render);
@@ -948,6 +956,7 @@ export class FXEmitter extends Object3D {
     frame.deltaTime = deltaTime;
     frame.modelMatrix = modelMatrix;
     frame.simulationMatrix = this.simulation.simulationMatrix;
+    frame.simulationMotion = this.simulation.simulationMotion;
     const motion = this.simulation.tickPose;
     // Always length 3 (see its declaration).
     frame.objectVelocity = motion.velocity as [number, number, number];
@@ -994,7 +1003,6 @@ export class FXEmitter extends Object3D {
     // Sampling the motion updated `matrixWorld`; a settled emitter's draw stage reads the pose too.
     const transform = this.copyWorldMatrix();
     const simulated = this.simulation.beginTick(transform);
-    this.driver.advance(deltaTime);
     this.applyQuality(fxGetQuality());
 
     if (!this.shown) {
@@ -1324,6 +1332,13 @@ function particleDrawOf(
     material: new FXArtifactMaterial(render, textures),
     geometry: acquireGeometrySource(render.geometry, geometries),
   };
+}
+
+/** Destroys `driver` and what it drew with, `draw`: a geometry that goes with this draw is
+ *  disposed with the driver's own, so three frees the GPU buffers of both. */
+function destroyDriver(driver: FXEmitterDriver, draw: FXParticleDraw | undefined): void {
+  driver.destroy(draw?.geometry.disposesGeometry ?? false);
+  releaseParticleDraw(draw);
 }
 
 /** Destroys `draw`'s material and lets go of its geometry, once nothing draws with them. */

@@ -256,8 +256,7 @@ shells?.onParticleEvent("birth", (birth) => playLaunch(birth.position));
   births.
 - Positions and velocities are reported in world space. A birth is reported at the position its
   spawn chose, with the velocity of the emitter or of the spawn origin. A death is reported after
-  the particle's last update, with how fast it moved over its last frame, relative to the emitter
-  if it simulates in its own space.
+  the particle's last update, with how fast it moved through the world over its last frame.
 - `slot` holds every attribute of the particle, in the space the emitter simulates in. At a birth only what its spawn wrote is set. To let
   the particles of your own burst inherit values, pass them in `origin.inherited`. Without it the
   particles get the default values.
@@ -470,7 +469,7 @@ const assets: MyEffectAssets = {
 ```
 
 - The meshes are merged into one geometry when the emitter is built. A change made to a mesh
-  afterwards does not reach it.
+  afterwards does not reach it, and reaches the emitters built after the change.
 - Every particle runs the vertices of all the meshes, and those of the meshes it does not draw are
   dropped before rasterization. A heavy mesh beside a light one makes every particle cost as much
   as both.
@@ -493,20 +492,28 @@ const assets: MyEffectAssets = {
 ```
 
 A mesh's points are taken through its world matrix. A skinned mesh's are posed by the bone
-matrices three computes for it, so they land where three draws the body, whatever nodes it hangs
-under (a glTF armature scaled by 0.01 included) and whatever their scale. That holds in three's
-default `attached` bind mode. A mesh in `detached` mode is drawn through its own world matrix and
-inverse bind matrix as well, which its points are not taken through.
+matrices of its skeleton, so they land where three draws the body, whatever nodes it hangs under (a
+glTF armature scaled by 0.01 included), whatever their scale and in either bind mode.
 
-- three updates world matrices and poses skeletons while it renders the scene. A simulation step
-  before the frame's render reads the previous frame's place and pose, and a mesh three skips,
-  hidden or frustum-culled, keeps its last pose. To spawn on this frame's, update the scene's world
-  matrices and call a skinned mesh's `skeleton.update()` before the step. Before its first render a
-  skinned mesh's surface keeps its unposed shape, taken through its bind matrix.
+- `FXWorld.update` reads every mesh's world matrix and skeleton once, before its effects step.
+  three updates both while it renders the scene, so a step before the frame's render reads the
+  previous frame's place and pose, and a mesh three skips, hidden or frustum-culled, keeps its last
+  pose. To spawn on this frame's, update the scene's world matrices and call a skinned mesh's
+  `skeleton.update()` before `FXWorld.update`. Until its skeleton is first updated a skinned mesh's
+  surface keeps its unposed shape.
 - A point's velocity is its move from the previous place and pose to the current one over the
-  simulation time between them, the move of the whole mesh included. It is zero before a second
-  pose, and once the pose has gone unchanged for twice its last interval (a mesh standing still, a
-  hidden mesh, a paused animation).
+  world's time between them, the move of the whole mesh included. It is zero before a second pose,
+  and once the pose has gone unchanged for twice its last interval (a mesh standing still, a hidden
+  mesh, a paused animation). An emitter that simulates in its own space takes the velocity against
+  itself, so a mesh that moves with it adds none.
+- After you put a mesh somewhere else in one step, a respawn or a teleport, tell its world to
+  forget how it moved. Otherwise the particles born next take that step as its velocity.
+
+  ```ts
+  hero.position.copy(spawnPoint);
+  FXWorld.getDefault().forgetMotion(heroBody);
+  ```
+
 - Morph targets do not move the surface.
 - A change to the geometry after the effect is built does not reach it. The place and pose are
   read on every step.

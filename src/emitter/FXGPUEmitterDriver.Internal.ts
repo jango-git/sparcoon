@@ -26,6 +26,7 @@ import { attributeViews, particleMeshParts } from "./FXEmitterDriver.Internal.js
 import { FXGPUParticleOrder } from "./FXGPUParticleOrder.Internal.js";
 import type { FXKernelResources } from "./FXKernelResources.Internal.js";
 import type { FXLinkedProgram } from "./FXLinkedProgram.Internal.js";
+import type { FXObjectPoseRegistry } from "./FXObjectPose.Internal.js";
 import type { FXSortEye } from "./FXSimulationFrame.Internal.js";
 import { FXTransformFeedbackSimulationHolder } from "./FXTransformFeedbackSimulationHolder.js";
 
@@ -64,12 +65,19 @@ export class FXGPUEmitterDriver implements FXEmitterDriver {
   private readonly order: FXGPUParticleOrder | undefined;
 
   constructor(options: FXGPUEmitterDriverOptions) {
-    const { kernel, renderer, draw, capacity, resources, view, sorted, simulationSpace } = options;
+    const { kernel, renderer, draw, capacity, resources, poses, view, sorted, simulationSpace } =
+      options;
     // The holder first: it checks the kernel fits this GPU before any particle buffer exists. A
     // throw from here on (a render the slot cannot draw among them) goes to the caller
     // (FXEmitter.fromArtifacts), which falls back to FXJSEmitterDriver - so what is already
     // allocated is released first, or it would leak for the GL context's lifetime.
-    const simulation = new FXTransformFeedbackSimulationHolder(renderer, kernel, resources, view);
+    const simulation = new FXTransformFeedbackSimulationHolder(
+      renderer,
+      kernel,
+      poses,
+      resources,
+      view,
+    );
     let order: FXGPUParticleOrder | undefined;
     try {
       order = sorted
@@ -180,10 +188,6 @@ export class FXGPUEmitterDriver implements FXEmitterDriver {
     this.gpuSpawnRangeStart = this.mesh.nextSlot;
   }
 
-  public advance(deltaTime: number): void {
-    this.simulation.advance(deltaTime);
-  }
-
   public setQuality(quality: number): void {
     this.simulation.quality = quality;
   }
@@ -274,8 +278,8 @@ export class FXGPUEmitterDriver implements FXEmitterDriver {
     return new FXGPURibbonPoints(this.gl, this.mesh, layout, probe);
   }
 
-  public destroy(): void {
-    this.mesh.destroy();
+  public destroy(withBase: boolean): void {
+    this.mesh.destroy(withBase);
     this.order?.destroy();
     this.simulation.destroy();
   }
@@ -289,6 +293,8 @@ export interface FXGPUEmitterDriverOptions {
   readonly capacity: number;
   /** The tables of the kernel's mesh surfaces and volumes, by sampler uniform. */
   readonly resources: FXKernelResources;
+  /** The poses its world keeps of the meshes of the scene, which its object surfaces read. */
+  readonly poses: FXObjectPoseRegistry;
   /** The camera view whose depth the kernel samples, when it reads the scene depth. */
   readonly view: FXCameraView | undefined;
   /** Draws back to front, in the order {@link FXEmitterDriver.prepareDraw} keeps. */

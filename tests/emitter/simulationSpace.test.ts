@@ -153,4 +153,71 @@ describe("simulation space", () => {
       delta.z * (metric[2] * delta.x + metric[5] * delta.y + metric[8] * delta.z);
     expect(measured).toBeCloseTo(local.clone().applyMatrix4(world).distanceToSquared(camera), 4);
   });
+  describe("velocities", () => {
+    const pose = new Matrix4().compose(
+      new Vector3(5, 0, 0),
+      new Quaternion().setFromAxisAngle(new Vector3(0, 0, 1), 0.3),
+      new Vector3(2, 2, 2),
+    );
+    const velocity = [1, 2, 3];
+    const angularVelocity = [0, 0, 0.5];
+    const moving = (): FXSimulationFrame => {
+      const frame = new FXSimulationFrame("emitter");
+      frame.beginTick({ worldMatrix: pose.elements, velocity, angularVelocity });
+      return frame;
+    };
+    /** The world velocity of the frame's point `point`. */
+    const frameVelocityAt = (point: Vector3): Vector3 => {
+      const arm = point
+        .clone()
+        .applyMatrix4(pose)
+        .sub(new Vector3(5, 0, 0));
+      return new Vector3()
+        .fromArray(angularVelocity)
+        .cross(arm)
+        .add(new Vector3(...velocity));
+    };
+
+    it("gives an emitter that simulates in its own space no velocity against itself", () => {
+      const { tickPose } = moving();
+      for (const value of [...tickPose.velocity, ...tickPose.angularVelocity]) {
+        expect(value).toBeCloseTo(0, 10);
+      }
+    });
+
+    it("leaves a world-space emitter its velocity and no motion of the space", () => {
+      const frame = new FXSimulationFrame("world");
+      const tick = frame.beginTick({ worldMatrix: pose.elements, velocity, angularVelocity });
+      expect(tick.velocity).toEqual(velocity);
+      expect(tick.angularVelocity).toEqual(angularVelocity);
+      expect(tick.simulationMotion.every((value) => value === 0)).toBe(true);
+    });
+
+    it("adds the frame's velocity at a point to a velocity leaving the simulation space", () => {
+      const frame = moving();
+      const point = new Vector3(0.5, -1, 2);
+      const still = [0, 0, 0];
+      frame.velocityToWorld(still, point.toArray());
+      const expected = frameVelocityAt(point);
+      expect(still[0]).toBeCloseTo(expected.x, 6);
+      expect(still[1]).toBeCloseTo(expected.y, 6);
+      expect(still[2]).toBeCloseTo(expected.z, 6);
+    });
+
+    it("hands a birth elsewhere its velocity against the frame at that place", () => {
+      const frame = moving();
+      const point = new Vector3(0.5, -1, 2);
+      const origin = pose
+        .clone()
+        .multiply(new Matrix4().makeTranslation(point.x, point.y, point.z));
+      const carried = frame.poseOf({
+        worldMatrix: origin.elements,
+        velocity: frameVelocityAt(point).toArray(),
+        angularVelocity,
+      });
+      for (const value of [...carried.velocity, ...carried.angularVelocity]) {
+        expect(value).toBeCloseTo(0, 6);
+      }
+    });
+  });
 });

@@ -5,6 +5,7 @@ import type { FXPackedAttribute } from "../render/FXAttributePacking.js";
 import {
   attachBaseGeometry,
   detachBaseGeometry,
+  disposeBorrowingGeometry,
   remountParticleViews,
 } from "./FXMeshGeometry.Internal.js";
 import type { FXSlotLayout } from "./FXParticleSlot.js";
@@ -171,11 +172,13 @@ export class FXTransformFeedbackParticle extends Mesh {
     this.material = material;
   }
 
-  // Disposes the instanced geometry, the currently mounted material, and every raw buffer this
-  // instance owns - never the base geometry's borrowed position/uv/normal/index.
-  public destroy(): void {
-    detachBaseGeometry(this.instancedGeometry);
-    this.instancedGeometry.dispose();
+  /**
+   * Disposes the instanced geometry, the currently mounted material and every raw buffer this
+   * instance owns. `withBase` says its base geometry goes with it (see
+   * `disposeBorrowingGeometry`).
+   */
+  public destroy(withBase: boolean): void {
+    disposeBorrowingGeometry(this.instancedGeometry, withBase);
     (this.material as Material | undefined)?.dispose();
     for (const buffer of this.slotBuffers) {
       this.gl.deleteBuffer(buffer);

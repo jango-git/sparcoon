@@ -21,18 +21,23 @@ on the minor it was built for - after such an update, re-export every effect.
 - An emitter can simulate in its own space, as the editor sets it: its particles, their trails and
   ribbons move, turn and scale with it. See [Moving an emitter](README.md#moving-an-emitter).
   Particle events and spawn origins are in world space in both.
-- Particles can sample the surface of a mesh of your scene, a skinned one in the pose three last
-  rendered it in, in the world, where three draws it, with the surface's velocity there. An effect
-  takes the `Mesh` or `SkinnedMesh` among its assets, and `FXEmitter.fromArtifacts` takes it in
-  `meshes`. See [Meshes of the scene](README.md#meshes-of-the-scene).
+- Particles can sample the surface of a mesh of your scene, a skinned one in the pose of its
+  skeleton, in the world, where three draws it, with the surface's velocity there. An effect takes
+  the `Mesh` or `SkinnedMesh` among its assets, and `FXEmitter.fromArtifacts` takes it in `meshes`.
+  `FXWorld.forgetMotion(mesh)` keeps a respawn or a teleport of the mesh out of that velocity. See
+  [Meshes of the scene](README.md#meshes-of-the-scene).
 
 ### Changed
 
 - **Breaking:** `FXEmitterTransform` and `FXDrawInputs` take a `simulationMatrix`, the emitter's
-  simulation space into the world (the identity for a world-space emitter and for a VFX mesh). The
-  pose and velocities of an `FXEmitterTransform` and the velocities of `FXDrawInputs` are in that
-  space. `FXBehaviorArtifact` and `FXRenderArtifact` take an optional `simulationSpace`. Only code
-  that builds artifacts, or calls their kernels or `compute`, by hand is affected.
+  simulation space into the world (the identity for a world-space emitter and for a VFX mesh), and
+  a `simulationMotion`, how that space moves through the world (zero for a world-space emitter and
+  for a VFX mesh). The pose and velocities of an `FXEmitterTransform` and the velocities of
+  `FXDrawInputs` are in that space, so an emitter that simulates in its own space has none.
+  `FXBehaviorArtifact` and `FXRenderArtifact` take an optional `simulationSpace`. Only code that
+  builds artifacts, or calls their kernels or `compute`, by hand is affected.
+- An effect, emitter or VFX mesh given a mesh of yours without a `position` attribute throws when
+  it is built, naming the mesh. Before, it drew nothing.
 
 ### Fixed
 
@@ -44,6 +49,8 @@ on the minor it was built for - after such an update, re-export every effect.
   before.
 - A destroyed emitter or effect frees the GPU buffers of the particle primitive and of the plane
   standing in for a missing mesh. They were kept before.
+- An emitter drawing a mesh of yours without a `uv` or `normal` attribute threw while three
+  rendered it. The missing attribute now reads as zero.
 - An effect whose constructor throws leaves nothing in the world. A missing or unreadable asset
   throws before any emitter is built, and the error names the emitter. Before, the emitters built
   ahead of the failing one stayed in the world and kept their GPU resources.

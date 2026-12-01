@@ -8,7 +8,7 @@ import type { FXSlotLayout } from "../instancedParticle/FXParticleSlot.js";
 import { particleSlotLayout } from "../instancedParticle/FXParticleSlot.js";
 import { fxObjectInputNames } from "../surfaceTableLayout.js";
 import type { FXKernelResources } from "./FXKernelResources.Internal.js";
-import { FXObjectPoses } from "./FXObjectPose.Internal.js";
+import { type FXObjectPoseRegistry, FXObjectPoses } from "./FXObjectPose.Internal.js";
 
 /**
  * @internal The JS (CPU) behavior driver, sibling of `FXTransformFeedbackSimulationHolder`. Calls
@@ -31,9 +31,13 @@ export class FXSimulationHolder {
   /** The kernels' `seed`: a new one every update, counted from 0 so that runs repeat. */
   private seed = 0;
 
-  /** `resources` are the artifact's resources (see `FXKernelResourceNames`), by binding. */
+  /**
+   * `resources` are the artifact's resources (see `FXKernelResourceNames`), by binding. `poses`
+   * are the poses its world keeps of the meshes of the scene, which its object surfaces read.
+   */
   constructor(
     private readonly artifact: FXBehaviorArtifact,
+    poses: FXObjectPoseRegistry,
     resources: FXKernelResources = {},
   ) {
     this.slot = particleSlotLayout(artifact.buffers);
@@ -41,7 +45,7 @@ export class FXSimulationHolder {
     for (const name in resources) {
       this.bindAsset(name, { value: resources[name].table.data });
     }
-    this.poses = new FXObjectPoses(resources, artifact.movingSurfaces);
+    this.poses = new FXObjectPoses(poses, resources, artifact.movingSurfaces);
     for (const name in this.poses.byName) {
       const pose = this.poses.byName[name];
       const inputs = fxObjectInputNames(name);
@@ -55,9 +59,9 @@ export class FXSimulationHolder {
     return this.artifact.spawn !== undefined;
   }
 
-  /** Moves the object surfaces' poses on by a tick of `deltaTime`, before its births. */
-  public advance(deltaTime: number): void {
-    this.poses.advance(deltaTime);
+  /** Gives up the poses of its object surfaces. */
+  public destroy(): void {
+    this.poses.release();
   }
 
   /** Seeds newborns `[begin, begin + count)`. No-op if the artifact is update-only. */

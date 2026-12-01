@@ -1,4 +1,9 @@
-import type { BufferGeometry, InstancedBufferGeometry, InterleavedBufferAttribute } from "three";
+import type {
+  BufferAttribute,
+  BufferGeometry,
+  InstancedBufferGeometry,
+  InterleavedBufferAttribute,
+} from "three";
 
 import type { FXPackedAttribute } from "../render/FXAttributePacking.js";
 import type { FXInterleavedGLAttribute } from "./FXTransformFeedbackParticle.js";
@@ -15,35 +20,74 @@ import type { FXInterleavedGLAttribute } from "./FXTransformFeedbackParticle.js"
  */
 export const FX_VARIANT_ATTRIBUTE = "fxVariant";
 
+/** The vertex attributes an instanced geometry borrows from its base, where the base has them. */
+const BORROWED_ATTRIBUTES = ["position", "uv", "normal", FX_VARIANT_ATTRIBUTE] as const;
+
 /**
  * Borrows `base`'s position/uv/normal and index onto `geometry`, so the geometry-agnostic vertex
  * epilogue transforms real mesh vertices, and the variant of each vertex of a merged variant
- * geometry. `base` is caller-owned (a primitive or a custom mesh
- * asset, possibly shared across emitters) - never disposed through `geometry`.
+ * geometry. A `uv` or `normal` the base lacks is not bound, so the shader reads it as zero. `base`
+ * is held by a lease of its own (a primitive, merged variants, or a custom mesh asset of the
+ * app's, which has positions: see `assertDrawableGeometrySource`).
  */
 export function attachBaseGeometry(geometry: InstancedBufferGeometry, base: BufferGeometry): void {
   const baseIndex = base.getIndex();
   if (baseIndex !== null) {
     geometry.setIndex(baseIndex);
   }
-  geometry.setAttribute("position", base.getAttribute("position"));
-  geometry.setAttribute("uv", base.getAttribute("uv"));
-  geometry.setAttribute("normal", base.getAttribute("normal"));
-  if (base.hasAttribute(FX_VARIANT_ATTRIBUTE)) {
-    geometry.setAttribute(FX_VARIANT_ATTRIBUTE, base.getAttribute(FX_VARIANT_ATTRIBUTE));
+  for (const name of BORROWED_ATTRIBUTES) {
+    if (base.hasAttribute(name)) {
+      geometry.setAttribute(name, base.getAttribute(name));
+    }
   }
 }
 
 /**
- * Lets go of what {@link attachBaseGeometry} borrowed - before another base is attached, and
- * before `geometry` is disposed, whose GPU-buffer cascade must touch only the buffers it owns.
+ * Lets go of what {@link attachBaseGeometry} borrowed, before another base is attached: `geometry`
+ * lives on, and the buffers of the base stay with whatever else draws with them.
  */
 export function detachBaseGeometry(geometry: InstancedBufferGeometry): void {
-  geometry.deleteAttribute("position");
-  geometry.deleteAttribute("uv");
-  geometry.deleteAttribute("normal");
-  geometry.deleteAttribute(FX_VARIANT_ATTRIBUTE);
+  for (const name of BORROWED_ATTRIBUTES) {
+    geometry.deleteAttribute(name);
+  }
   geometry.setIndex(null);
+}
+
+/**
+ * Disposes `geometry`, which borrows a base. three frees the GPU buffers of the attributes a
+ * disposed geometry holds, and of no others: a base that goes with it (`withBase`, see
+ * `FXGeometryLease.disposesGeometry`) stays attached so its buffers are freed too, and one that
+ * something else still draws with is let go of first.
+ */
+export function disposeBorrowingGeometry(
+  geometry: InstancedBufferGeometry,
+  withBase: boolean,
+): void {
+  if (!withBase) {
+    detachBaseGeometry(geometry);
+  }
+  geometry.dispose();
+}
+
+/**
+ * The versions of `geometry`'s index and of its attributes `names`, -1 for a missing one: what a
+ * copy made of them is still true to.
+ */
+export function geometryVersions(geometry: BufferGeometry, names: readonly string[]): string {
+  const versions = [versionOf(geometry.getIndex())];
+  for (const name of names) {
+    versions.push(versionOf(geometry.hasAttribute(name) ? geometry.getAttribute(name) : null));
+  }
+  return versions.join(",");
+}
+
+function versionOf(
+  attribute: BufferAttribute | InterleavedBufferAttribute | { version: number } | null,
+): number {
+  if (attribute === null) {
+    return -1;
+  }
+  return "isInterleavedBufferAttribute" in attribute ? attribute.data.version : attribute.version;
 }
 
 /** An attribute three binds over one of our buffers: interleaved over a CPU array, or over a raw

@@ -1,4 +1,4 @@
-import { BufferGeometry, type Material, type ShaderMaterial, Texture } from "three";
+import { BufferGeometry, type Material, PlaneGeometry, type ShaderMaterial, Texture } from "three";
 import { afterEach, describe, expect, it } from "vitest";
 
 import type { FXRenderArtifact } from "../../src/artifact/FXArtifact";
@@ -67,7 +67,7 @@ describe("FXEffect mesh construction", () => {
   });
 
   it("resolves a custom geometry and an external texture from the effect's assets", () => {
-    const geometry = new BufferGeometry();
+    const geometry = new PlaneGeometry();
     const flame = new Texture();
     // An asset named in `externalSlots` binds the external slot `u_param_<name>`.
     const render = unlitArtifact({
@@ -90,6 +90,13 @@ describe("FXEffect mesh construction", () => {
     geometry.addEventListener("dispose", () => geometryDisposed++);
     effect.dispose();
     expect(geometryDisposed).toBe(0);
+  });
+
+  it("refuses a custom geometry without positions, naming it", () => {
+    const render = unlitArtifact({ geometry: { type: "custom", external: "rock" } });
+    expect(() =>
+      meshEffect({ render: renderForBothTargets(render) }, { rock: new BufferGeometry() }),
+    ).toThrow(/geometry "rock" has no positions/);
   });
 });
 

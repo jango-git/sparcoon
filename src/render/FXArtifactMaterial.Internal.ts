@@ -18,7 +18,7 @@ import {
 import { simulationSpaceOf } from "../emitter/FXSimulationFrame.Internal.js";
 import { FX_VARIANT_ATTRIBUTE } from "../instancedParticle/FXMeshGeometry.Internal.js";
 import type { GLTypeInfo } from "../instancedParticle/glTypeInfo.js";
-import { FX_IDENTITY_MATRIX } from "../miscellaneous/math.js";
+import { FX_IDENTITY_MATRIX, FX_ZERO_MATRIX } from "../miscellaneous/math.js";
 import { fxGetQuality, qualityIndex } from "../quality/FXQuality.js";
 import type { FXPackedAttribute, FXPackedMember } from "./FXAttributePacking.js";
 import { floatGLSLType } from "./FXAttributePacking.js";
@@ -475,6 +475,8 @@ export interface FXMaterialSlots {
   readonly angularVelocity: FXFrameVec3Uniform;
   /** The simulation space into the world (`fxSimulationMatrix`). */
   readonly simulationMatrix: { value: ArrayLike<number> };
+  /** How the simulation space moves through the world (`fxSimulationMotion`). */
+  readonly simulationMotion: { value: ArrayLike<number> };
   /** The drawn object's seed (`RANDOM_SEED`), declared by the mesh shaders only. */
   readonly seed: FXFrameFloatUniform;
   /** The quality level it is drawn at (`u_quality`, see `FXDrawInputs.quality`). */
@@ -487,12 +489,13 @@ export interface FXMaterialSlots {
 /**
  * The draw inputs a material does not declare with the others: three's `modelMatrix`,
  * `RANDOM_SEED`, which a particle defines as its id and a mesh declares itself, and the simulation
- * matrix, declared only where a stage reads it (`withOnUseUniforms`).
+ * matrix and motion, declared only where a stage reads them (`withOnUseUniforms`).
  */
 const OWN_DECLARATIONS: ReadonlySet<string> = new Set([
   "modelMatrix",
   "RANDOM_SEED",
   "fxSimulationMatrix",
+  "fxSimulationMotion",
 ]);
 
 /**
@@ -523,6 +526,7 @@ export function createMaterialSlots(
     velocity: { value: [0, 0, 0] },
     angularVelocity: { value: [0, 0, 0] },
     simulationMatrix: { value: FX_IDENTITY_MATRIX },
+    simulationMotion: { value: FX_ZERO_MATRIX },
     seed: { value: 0 },
     quality: { value: qualityIndex(fxGetQuality()) },
     values,
@@ -537,6 +541,7 @@ export function bindUniforms(uniforms: Record<string, IUniform>, slots: FXMateri
   uniforms["objectVelocity"] = slots.velocity;
   uniforms["objectAngularVelocity"] = slots.angularVelocity;
   uniforms["fxSimulationMatrix"] = slots.simulationMatrix;
+  uniforms["fxSimulationMotion"] = slots.simulationMotion;
   uniforms["RANDOM_SEED"] = slots.seed;
   uniforms["u_quality"] = slots.quality;
   for (const name in slots.values) {
@@ -572,6 +577,7 @@ export function advanceMaterialSlots(
   slots.velocity.value = frame.objectVelocity;
   slots.angularVelocity.value = frame.objectAngularVelocity;
   slots.simulationMatrix.value = frame.simulationMatrix;
+  slots.simulationMotion.value = frame.simulationMotion;
   slots.seed.value = frame.seed;
   slots.quality.value = frame.quality;
   render.compute?.(frame, slots.values);

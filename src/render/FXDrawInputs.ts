@@ -16,10 +16,17 @@ export interface FXDrawInputs {
    * emitter's world matrix when it simulates in its own space, the identity otherwise.
    */
   readonly simulationMatrix: ArrayLike<number>;
-  /** Velocity, units per second, in the simulation space (`objectVelocity`). */
+  /**
+   * How the simulation space moves through the world, in its own axes, column-major
+   * (`fxSimulationMotion`): `(fxSimulationMotion * vec4(point, 1)).xyz` is the velocity of its
+   * point `point`. Zero when it is the world.
+   */
+  readonly simulationMotion: ArrayLike<number>;
+  /** Velocity, units per second, in the simulation space (`objectVelocity`): zero for an emitter
+   *  that simulates in its own space, which does not move against itself. */
   readonly objectVelocity: readonly [number, number, number];
   /** Angular velocity, radians per second about its axis, in the simulation space
-   *  (`objectAngularVelocity`). */
+   *  (`objectAngularVelocity`): zero for an emitter that simulates in its own space. */
   readonly objectAngularVelocity: readonly [number, number, number];
   /**
    * The drawn object's own random seed (`RANDOM_SEED`): one number per object, the same every
@@ -45,6 +52,7 @@ export const FX_DRAW_INPUTS: readonly FXDrawInput[] = [
   { name: "u_deltaTime", field: "deltaTime", type: "float" },
   { name: "modelMatrix", field: "modelMatrix", type: "mat4" },
   { name: "fxSimulationMatrix", field: "simulationMatrix", type: "mat4" },
+  { name: "fxSimulationMotion", field: "simulationMotion", type: "mat4" },
   { name: "objectVelocity", field: "objectVelocity", type: "vec3" },
   { name: "objectAngularVelocity", field: "objectAngularVelocity", type: "vec3" },
   { name: "RANDOM_SEED", field: "seed", type: "float" },

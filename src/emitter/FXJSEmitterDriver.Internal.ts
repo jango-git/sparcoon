@@ -30,6 +30,7 @@ import type {
 import { attributeViews, particleMeshParts } from "./FXEmitterDriver.Internal.js";
 import type { FXKernelResources } from "./FXKernelResources.Internal.js";
 import type { FXLinkedProgram } from "./FXLinkedProgram.Internal.js";
+import type { FXObjectPoseRegistry } from "./FXObjectPose.Internal.js";
 import type { FXSortEye } from "./FXSimulationFrame.Internal.js";
 import { FXSimulationHolder } from "./FXSimulationHolder.js";
 
@@ -73,8 +74,9 @@ export class FXJSEmitterDriver implements FXEmitterDriver {
     draw: FXParticleDraw | undefined,
     capacity: number,
     resources: FXKernelResources,
+    poses: FXObjectPoseRegistry,
   ) {
-    this.simulation = new FXSimulationHolder(behavior, resources);
+    this.simulation = new FXSimulationHolder(behavior, poses, resources);
     const parts = particleMeshParts(this.simulation.slot, draw);
     this.currentLayout = parts.layout;
     this.mesh = new FXInstancedParticle(
@@ -176,10 +178,6 @@ export class FXJSEmitterDriver implements FXEmitterDriver {
     }
   }
 
-  public advance(deltaTime: number): void {
-    this.simulation.advance(deltaTime);
-  }
-
   public setQuality(quality: number): void {
     this.simulation.quality = quality;
   }
@@ -274,8 +272,9 @@ export class FXJSEmitterDriver implements FXEmitterDriver {
     );
   }
 
-  public destroy(): void {
-    this.mesh.destroy();
+  public destroy(withBase: boolean): void {
+    this.mesh.destroy(withBase);
+    this.simulation.destroy();
   }
 
   // The particle a birth from `transform` would seed now, into the zeroed `slot` (see

@@ -20,6 +20,7 @@ import {
   FX_TRANSFORM_FEEDBACK_QUALITY_UNIFORM,
   FX_TRANSFORM_FEEDBACK_RAND_SEED_UNIFORM,
   FX_TRANSFORM_FEEDBACK_SIMULATION_MATRIX_UNIFORM,
+  FX_TRANSFORM_FEEDBACK_SIMULATION_MOTION_UNIFORM,
   FX_TRANSFORM_FEEDBACK_SPAWN_ID_BASE_UNIFORM,
   FX_TRANSFORM_FEEDBACK_SPAWN_RANGE_COUNT_UNIFORM,
   FX_TRANSFORM_FEEDBACK_SPAWN_RANGE_START_UNIFORM,
@@ -42,7 +43,11 @@ import {
   releaseTextureSources,
 } from "./FXKernelTextures.Internal.js";
 import { type FXLinkedProgram, FXProgramBinding } from "./FXLinkedProgram.Internal.js";
-import { type FXObjectPose, FXObjectPoses } from "./FXObjectPose.Internal.js";
+import {
+  type FXObjectPose,
+  type FXObjectPoseRegistry,
+  FXObjectPoses,
+} from "./FXObjectPose.Internal.js";
 
 /**
  * @internal A pass's births under the ring's cursor/overwrite scheme: `count` slots from `start`, the
@@ -94,6 +99,7 @@ export class FXTransformFeedbackSimulationHolder {
       velocity: [],
       angularVelocity: [],
       simulationMatrix: [],
+      simulationMotion: [],
       quality: 0,
     };
   private readonly compute: FXParticleKernelArtifact["compute"];
@@ -111,14 +117,16 @@ export class FXTransformFeedbackSimulationHolder {
   /**
    * Sends the program off to build and uploads the textures it samples; nothing waits for the
    * build until the first pass. `resources` are the tables of the artifact's mesh surfaces and
-   * volumes, by sampler uniform. `view` is the camera view whose depth a program reading the scene
-   * depth samples.
+   * volumes, by sampler uniform. `poses` are the poses its world keeps of the meshes of the scene,
+   * which its object surfaces read. `view` is the camera view whose depth a program reading the
+   * scene depth samples.
    * @throws When the slot or the textures do not fit this GPU, or the program reads the scene
    *   depth and there is no `view`.
    */
   constructor(
     private readonly renderer: WebGLRenderer,
     artifact: FXParticleKernelArtifact,
+    poses: FXObjectPoseRegistry,
     resources: FXKernelResources = {},
     view?: FXCameraView,
   ) {
@@ -132,13 +140,18 @@ export class FXTransformFeedbackSimulationHolder {
         "FXTransformFeedbackSimulationHolder: the kernel reads the scene depth - give it a view",
       );
     }
-    this.poses = new FXObjectPoses(resources, artifact.movingSurfaces);
-    this.textures = kernelTextureSources(
-      renderer,
-      resources,
-      this.poses,
-      artifact.sceneDepth === true ? view : undefined,
-    );
+    this.poses = new FXObjectPoses(poses, resources, artifact.movingSurfaces);
+    try {
+      this.textures = kernelTextureSources(
+        renderer,
+        resources,
+        this.poses,
+        artifact.sceneDepth === true ? view : undefined,
+      );
+    } catch (error) {
+      this.poses.release();
+      throw error;
+    }
     this.bindings = ownSlots(artifact.bindings);
     this.compute = artifact.compute;
 
@@ -149,6 +162,7 @@ export class FXTransformFeedbackSimulationHolder {
       this.programLease = acquireKernelProgram(gl, artifact);
     } catch (error) {
       releaseTextureSources(this.textures);
+      this.poses.release();
       throw error;
     }
     this.binding = new FXProgramBinding(this.programLease.resource, (program) =>
@@ -292,13 +306,9 @@ export class FXTransformFeedbackSimulationHolder {
     deferStateReset(this.renderer);
   }
 
-  /** Moves the object surfaces' poses on by a tick of `deltaTime`, before its passes. */
-  public advance(deltaTime: number): void {
-    this.poses.advance(deltaTime);
-  }
-
   public destroy(): void {
     releaseTextureSources(this.textures);
+    this.poses.release();
     this.programLease.release();
     this.gl.deleteVertexArray(this.vao);
   }
@@ -354,7 +364,9 @@ export class FXTransformFeedbackSimulationHolder {
     const slotBytes = this.slot.stride * Float32Array.BYTES_PER_ELEMENT;
     gl.bindBuffer(gl.ARRAY_BUFFER, mesh.readBuffer());
     // A field's index is its input location (see FXSlotLayout).
-    this.slot.fields.forEach((field, location) => {
+    const { fields } = this.slot;
+    for (let location = 0; location < fields.length; location += 1) {
+      const field = fields[location];
       gl.vertexAttribPointer(
         location,
         field.components,
@@ -364,7 +376,7 @@ export class FXTransformFeedbackSimulationHolder {
         field.offset * Float32Array.BYTES_PER_ELEMENT,
       );
       gl.enableVertexAttribArray(location);
-    });
+    }
   }
 
   private setUniforms(
@@ -427,6 +439,11 @@ export class FXTransformFeedbackSimulationHolder {
       false,
       emitter.simulationMatrix as number[],
     );
+    gl.uniformMatrix4fv(
+      binding.uniformLocations[FX_TRANSFORM_FEEDBACK_SIMULATION_MOTION_UNIFORM],
+      false,
+      emitter.simulationMotion as number[],
+    );
     gl.uniform3fv(
       binding.uniformLocations[FX_TRANSFORM_FEEDBACK_OBJECT_VELOCITY_UNIFORM],
       emitter.velocity as number[],
@@ -442,6 +459,7 @@ export class FXTransformFeedbackSimulationHolder {
       frame.velocity = emitter.velocity;
       frame.angularVelocity = emitter.angularVelocity;
       frame.simulationMatrix = emitter.simulationMatrix;
+      frame.simulationMotion = emitter.simulationMotion;
       frame.quality = this.quality;
       this.compute(frame, this.bindings);
     }
@@ -449,11 +467,11 @@ export class FXTransformFeedbackSimulationHolder {
       entry.upload(gl, entry.location, entry.slot.value);
     }
     for (const { location, pose } of binding.poses) {
-      gl.uniform4fv(location, pose.entriesBound(this.renderer));
+      gl.uniform4fv(location, pose.entries.value);
     }
-    binding.textures.forEach((texture, unit) => {
-      texture.bind(this.renderer, unit);
-    });
+    for (let unit = 0; unit < binding.textures.length; unit += 1) {
+      binding.textures[unit].bind(this.renderer, unit);
+    }
   }
 }
 
@@ -471,6 +489,7 @@ const FIXED_UNIFORM_NAMES: readonly string[] = [
   FX_TRANSFORM_FEEDBACK_OBJECT_VELOCITY_UNIFORM,
   FX_TRANSFORM_FEEDBACK_OBJECT_ANGULAR_VELOCITY_UNIFORM,
   FX_TRANSFORM_FEEDBACK_SIMULATION_MATRIX_UNIFORM,
+  FX_TRANSFORM_FEEDBACK_SIMULATION_MOTION_UNIFORM,
   FX_TRANSFORM_FEEDBACK_INHERITED_UNIFORM,
 ];
 

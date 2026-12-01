@@ -1,14 +1,14 @@
 import type { WebGLRenderer } from "three";
 
+import type { FXValueSlot } from "../artifact/FXArtifact.js";
 import {
   createDataTexture,
   dataTextureSize,
   uploadDataTexels,
 } from "../render/FXDataTexture.Internal.js";
 import { FX_BONE_TEXELS, fxObjectInputNames } from "../surfaceTableLayout.js";
-import { FXBoneTextureBinding } from "./FXBoneTextureBinding.Internal.js";
 import type { FXCameraView } from "./FXCameraView.Internal.js";
-import type { FXContextLease } from "./FXContextLeases.Internal.js";
+import { type FXContextLease, FXContextLeases } from "./FXContextLeases.Internal.js";
 import type { FXKernelResource, FXKernelResources } from "./FXKernelResources.Internal.js";
 import type { FXObjectPose, FXObjectPoses } from "./FXObjectPose.Internal.js";
 import { FXSceneDepthBinding } from "./FXSceneDepthBinding.Internal.js";
@@ -30,10 +30,10 @@ export interface FXTextureSource {
 }
 
 /**
- * @internal The textures of a kernel, in unit order: each resource's table, the bone textures of
- * each skinned surface's pose in `poses` (three's, and a copy of a moving one's previous bone
- * matrices), and
- * the scene depth `view` holds when the kernel reads it. The tables are uploaded now.
+ * @internal The textures of a kernel, in unit order: each resource's table, the bone matrices of
+ * each skinned surface's pose in `poses` (and those of its previous pose where the kernel reads
+ * the velocity), and the scene depth `view` holds when the kernel reads it. The tables are
+ * uploaded now, the bone matrices before each pass that follows a change of them.
  */
 export function kernelTextureSources(
   renderer: WebGLRenderer,
@@ -47,7 +47,7 @@ export function kernelTextureSources(
       sources.push(resourceTextureSource(renderer, name, resources[name]));
     }
     for (const name in poses.byName) {
-      sources.push(...poseTextureSources(renderer, name, poses.byName[name]));
+      sources.push(...poseTextureSources(renderer, name, poses.byName[name], poses.follows(name)));
     }
   } catch (error) {
     releaseTextureSources(sources);
@@ -65,6 +65,9 @@ export function releaseTextureSources(sources: readonly FXTextureSource[]): void
   }
 }
 
+/** A leased texture as it is. */
+const ownTexture = (texture: WebGLTexture): WebGLTexture => texture;
+
 /** The table of resource `name`. */
 function resourceTextureSource(
   renderer: WebGLRenderer,
@@ -76,35 +79,64 @@ function resourceTextureSource(
     case "surface":
     case "objectSurface":
     case "skinnedSurface":
-      return samplerSource(name, gl.TEXTURE_2D, acquireSurfaceTexture(renderer, resource.table));
+      return samplerSource(
+        name,
+        gl.TEXTURE_2D,
+        acquireSurfaceTexture(renderer, resource.table),
+        ownTexture,
+      );
     case "volume":
-      return samplerSource(name, gl.TEXTURE_3D, acquireVolumeTexture(renderer, resource.table));
+      return samplerSource(
+        name,
+        gl.TEXTURE_3D,
+        acquireVolumeTexture(renderer, resource.table),
+        ownTexture,
+      );
   }
 }
 
-/** The bone textures of the pose of the object surface `name`: none for a mesh, three's for a
- *  skinned mesh, and for a moving one the copy of its previous bone matrices. */
+/** The bone textures of the pose of the object surface `name`: none for a mesh, a skinned mesh's
+ *  bone matrices, and those of its previous pose when the kernel reads the velocity. */
 function poseTextureSources(
   renderer: WebGLRenderer,
   name: string,
   pose: FXObjectPose,
+  follows: boolean,
 ): FXTextureSource[] {
-  if (!pose.skinned) {
+  if (pose.boneCount === 0) {
     return [];
   }
   const names = fxObjectInputNames(name);
-  const current = unowned((gl, program) => FXBoneTextureBinding.of(gl, program, pose, names.bones));
-  return pose.moving
-    ? [current, previousBonesSource(renderer, names.previousBones, pose)]
+  const current = boneTextureSource(
+    renderer,
+    names.bones,
+    pose,
+    pose.bones,
+    () => pose.bonesVersion,
+  );
+  return follows
+    ? [
+        current,
+        boneTextureSource(
+          renderer,
+          names.previousBones,
+          pose,
+          pose.previousBones,
+          () => pose.previousVersion,
+        ),
+      ]
     : [current];
 }
 
 /** The texture `lease` holds, bound to the sampler uniform `name` through three's state, so its
- *  texture cache stays true to the context. */
-function samplerSource(
+ *  texture cache stays true to the context. `refresh` runs with the texture bound, before a pass
+ *  reads it. */
+function samplerSource<R>(
   name: string,
   target: number,
-  lease: FXContextLease<WebGLTexture>,
+  lease: FXContextLease<R>,
+  textureOf: (resource: R) => WebGLTexture,
+  refresh?: (resource: R) => void,
 ): FXTextureSource {
   return {
     bindingIn: (gl, program): FXTextureBinding | undefined => {
@@ -114,7 +146,8 @@ function samplerSource(
         : {
             bind: (renderer, unit): void => {
               renderer.state.activeTexture(gl.TEXTURE0 + unit);
-              renderer.state.bindTexture(target, lease.resource);
+              renderer.state.bindTexture(target, textureOf(lease.resource));
+              refresh?.(lease.resource);
               gl.uniform1i(location, unit);
             },
           };
@@ -123,40 +156,50 @@ function samplerSource(
   };
 }
 
+/** A set of bone matrices on a context: the data texture, and the version of the matrices it
+ *  holds. */
+interface FXBoneTexture {
+  readonly texture: WebGLTexture;
+  uploaded: number;
+}
+
+/** One texture for every kernel on a context that reads the same set of bone matrices. */
+const boneTextures = new FXContextLeases<FXValueSlot<Float32Array>, FXBoneTexture>((gl, held) => {
+  gl.deleteTexture(held.texture);
+});
+
 /**
- * The bone matrices of `pose`'s previous pose, bound to the sampler uniform `name`: a data texture
- * of the kernel's own, uploaded again whenever the previous pose has changed since.
+ * The bone matrices `bones` of `pose`, bound to the sampler uniform `name`: a data texture
+ * uploaded again whenever `version` has moved on since.
  */
-function previousBonesSource(
+function boneTextureSource(
   renderer: WebGLRenderer,
   name: string,
   pose: FXObjectPose,
+  bones: FXValueSlot<Float32Array>,
+  version: () => number,
 ): FXTextureSource {
   const gl = renderer.getContext() as WebGL2RenderingContext;
   const texels = pose.boneCount * FX_BONE_TEXELS;
-  const size = dataTextureSize(gl, texels, "FXObjectPose: the previous bone matrices");
-  const texture = createDataTexture(gl, gl.RGBA32F, size);
-  renderer.resetState();
-  let uploaded = -1;
-  return {
-    bindingIn: (context, program): FXTextureBinding | undefined => {
-      const location = context.getUniformLocation(program, name);
-      return location === null
-        ? undefined
-        : {
-            bind: (owner, unit): void => {
-              owner.state.activeTexture(gl.TEXTURE0 + unit);
-              owner.state.bindTexture(gl.TEXTURE_2D, texture);
-              if (uploaded !== pose.previousVersion) {
-                uploadDataTexels(gl, size, texels, pose.previousBones.value);
-                uploaded = pose.previousVersion;
-              }
-              gl.uniform1i(location, unit);
-            },
-          };
+  const size = dataTextureSize(gl, texels, "FXObjectPose: the bone matrices");
+  const lease = boneTextures.acquire(gl, bones, () => {
+    const texture = createDataTexture(gl, gl.RGBA32F, size);
+    renderer.resetState();
+    return { texture, uploaded: -1 };
+  });
+  return samplerSource(
+    name,
+    gl.TEXTURE_2D,
+    lease,
+    (held) => held.texture,
+    (held) => {
+      const current = version();
+      if (held.uploaded !== current) {
+        uploadDataTexels(gl, size, texels, bones.value);
+        held.uploaded = current;
+      }
     },
-    release: () => gl.deleteTexture(texture),
-  };
+  );
 }
 
 /** A source of a texture the kernel does not own. */

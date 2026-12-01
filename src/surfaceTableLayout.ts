@@ -13,14 +13,15 @@
  * A surface sampled on an object of the scene, a mesh or a skinned mesh, has more inputs, named
  * after its table's (see {@link fxObjectInputNames}): the object entries, `FX_OBJECT_ENTRIES`
  * vec4s - the columns of the object's frame, those of its frame at the previous pose, the three
- * columns of the frame's normal matrix, and the state, `x` 1 once the object holds a pose, `y` 1
- * over the time from the previous pose to this one (0 while the object holds still or there is no
- * previous pose to move from). A mesh's frame is its `matrixWorld`, so a point is `frame * vertex`.
- * A skinned mesh's frame is its `bindMatrix`, and its point is skinned as three skins a vertex,
- * without the `bindMatrixInverse` three's shader cancels the model matrix with: `bones * frame *
- * vertex`, in the world. Its bone matrices are an input too, 4 texels (columns) per bone - three's
- * `boneTexture` on the GPU and `skeleton.boneMatrices` on the CPU - and those of its previous pose,
- * laid out the same.
+ * columns of a mesh's normal frame, and the motion, `x` 1 over the time from the previous pose to
+ * this one (0 while the object holds still or there is no previous pose to move from). A mesh's
+ * frame is its `matrixWorld`, so a point is `frame * vertex`, and a normal goes through the normal
+ * frame, which points along the frame's inverse transpose at any length. A skinned mesh's frame is
+ * its `bindMatrix`, and its point is skinned as three skins a vertex: `bones * frame * vertex`, in
+ * the world, its normal through the same matrices. Its bone matrices are an input too, 4 texels
+ * (columns) per bone - a texture on the GPU, an array on the CPU, both the runtime's copy of the
+ * skeleton's - and those of its previous pose, laid out the same. The copy holds what the bind
+ * mode and a skeleton without a pose add, so the point is the same product in every case.
  */
 
 /** Floats per texel. */
@@ -52,11 +53,11 @@ export const FX_SKINNED_SURFACE_TEXELS_PER_TRIANGLE = FX_SURFACE_SKIN_WEIGHT_C +
 /** Texels (matrix columns) per bone. */
 export const FX_BONE_TEXELS = 4;
 /** Object entry offsets: the four columns of the frame, those of the previous pose's frame, the
- *  three columns of the frame's normal matrix (`xyz`), and the state. */
+ *  three columns of a mesh's normal frame (`xyz`), and the motion (`x`). */
 export const FX_OBJECT_FRAME = 0;
 export const FX_OBJECT_PREVIOUS_FRAME = 4;
 export const FX_OBJECT_NORMAL_FRAME = 8;
-export const FX_OBJECT_STATE = 11;
+export const FX_OBJECT_MOTION = 11;
 /** Object entries (vec4s). */
 export const FX_OBJECT_ENTRIES = 12;
 
