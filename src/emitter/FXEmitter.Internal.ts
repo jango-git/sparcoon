@@ -1,5 +1,7 @@
-import type { Camera } from "three";
+import { type Camera, type Matrix4, Quaternion, Vector3 } from "three";
 
+import { assertValidNumber } from "../miscellaneous/asserts.js";
+import { FX_ZERO_VECTOR } from "../miscellaneous/math.js";
 import type { FXQualityLevel } from "../quality/FXQuality.js";
 import type { FXUniformValue } from "../render/FXExternalTexture.js";
 
@@ -84,13 +86,17 @@ export interface FXEmitterSortOptions {
 
 /**
  * Where a burst or play spawns when not from the emitter's own pose: as if the emitter stood at
- * `position`, keeping its own rotation and scale, and moved at `velocity` - what its spawn graph
- * then reads through `world-matrix` and `object-velocity`. A graph that reads neither spawns where
- * it would from the emitter's own pose. Values are copied at the call.
+ * `position`, turned to `quaternion` and scaled to `scale`, and moved at `velocity` - what its
+ * spawn graph then reads through `world-matrix` and `object-velocity`. A graph that reads neither
+ * spawns where it would from the emitter's own pose. Values are copied at the call.
  */
 export interface FXSpawnOrigin {
   /** `[x, y, z]` in world space. */
   readonly position: readonly number[];
+  /** `[x, y, z, w]` in world space, normalized at the call. default the emitter's world rotation */
+  readonly quaternion?: readonly number[];
+  /** `[x, y, z]` in world space. default the emitter's world scale */
+  readonly scale?: readonly number[];
   /** `[x, y, z]` per second, in world space. default `[0, 0, 0]` */
   readonly velocity?: readonly number[];
   /**
@@ -98,6 +104,68 @@ export interface FXSpawnOrigin {
    * {@link FXEmitter.inheritDefaults}, laid out as its behavior's `inherit`. default those defaults
    */
   readonly inherited?: ArrayLike<number>;
+}
+
+/**
+ * Throws unless the pose of `origin` is whole: a position, velocity and scale of three finite
+ * numbers each, and a rotation of four finite numbers, not all zero. `subject` names it.
+ */
+export function assertValidSpawnPose(
+  origin: Omit<FXSpawnOrigin, "inherited">,
+  subject: string,
+): void {
+  for (const [name, vector] of [
+    ["position", origin.position],
+    ["velocity", origin.velocity ?? FX_ZERO_VECTOR],
+    ["scale", origin.scale ?? FX_ZERO_VECTOR],
+  ] as const) {
+    if (vector.length !== 3) {
+      throw new Error(`${subject}.${name}: expected [x, y, z]`);
+    }
+    for (const component of vector) {
+      assertValidNumber(component, `${subject}.${name}`);
+    }
+  }
+  const quaternion = origin.quaternion;
+  if (quaternion === undefined) {
+    return;
+  }
+  if (quaternion.length !== 4) {
+    throw new Error(`${subject}.quaternion: expected [x, y, z, w]`);
+  }
+  for (const component of quaternion) {
+    assertValidNumber(component, `${subject}.quaternion`);
+  }
+  if (Math.hypot(quaternion[0], quaternion[1], quaternion[2], quaternion[3]) === 0) {
+    throw new Error(`${subject}.quaternion: expected a nonzero rotation`);
+  }
+}
+
+const posePosition = new Vector3();
+const poseRotation = new Quaternion();
+const poseScale = new Vector3();
+
+/**
+ * Moves the pose `matrix` holds to `origin`: its position, and its rotation and scale where it
+ * gives them. Replacing either decomposes the matrix, which drops any shear. Returns `matrix`.
+ */
+export function moveToSpawnPose(
+  matrix: Matrix4,
+  origin: Omit<FXSpawnOrigin, "velocity" | "inherited">,
+): Matrix4 {
+  const [x, y, z] = origin.position;
+  if (origin.quaternion === undefined && origin.scale === undefined) {
+    return matrix.setPosition(x, y, z);
+  }
+  matrix.decompose(posePosition, poseRotation, poseScale);
+  if (origin.quaternion !== undefined) {
+    const [qx, qy, qz, qw] = origin.quaternion;
+    poseRotation.set(qx, qy, qz, qw).normalize();
+  }
+  if (origin.scale !== undefined) {
+    poseScale.fromArray(origin.scale);
+  }
+  return matrix.compose(posePosition.set(x, y, z), poseRotation, poseScale);
 }
 
 export interface FXEmitterBurstOptions {

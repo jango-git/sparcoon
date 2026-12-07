@@ -47,6 +47,8 @@ Every effect above plays on the [examples page](https://jango-git.github.io/spar
   the depth of the rendered scene.
 - Particle birth and death events for reactions between emitters and for listeners in your code,
   with attribute inheritance.
+- One effect spawned at many points at once, every spawn simulated and drawn by its shared
+  emitters.
 - Soft particles, scene lighting and shadows.
 - GPU simulation.
 - Quality levels for weaker devices, switched without recompiling.
@@ -161,6 +163,47 @@ class Pool {
   event listeners are kept.
 - A pooled effect simulates no particles, but its meshes are still drawn - take it out of the scene.
 
+### Spawning at a point
+
+A one-shot effect fired often, such as a shot or a hit, can be one instance that spawns at every
+point instead of a copy per point. Its emitters then tick and draw once a frame for all of its
+spawns.
+
+```ts
+const hits = new ImpactConcrete(assets, { renderer, camera, overlap: 10 });
+scene.add(hits);
+
+function impact(point: Vector3, normal: Vector3): void {
+  turn.setFromUnitVectors(UP, normal);
+  hits.spawnAt({ position: point.toArray(), quaternion: turn.toArray() });
+}
+
+shot.spawnAt({
+  position: muzzle.toArray(),
+  quaternion: aim.toArray(),
+  inherited: { Tracer: [range, ...tint] }, // what the Tracer emitter's births inherit
+});
+```
+
+- `spawnAt` fires every burst and play of the timeline once, each after its time, as if the effect
+  stood at the origin. The origin's rotation and scale default to the effect's own. Every spawn
+  keeps its point, the later events included, and the particles of earlier spawns live on.
+- The effect needs no `play()`. Leave it where it is, since an emitter that simulates in its own
+  space keeps its particles relative to the effect. `play()` and `stop()` clear the particles of
+  every spawn, and `"finished"` and `"drained"` do not come.
+- `overlap` is how many spawns can be alive at once. Every emitter holds that many times the
+  particles the editor sized it for. A sorted emitter then sorts that many times more particles,
+  and on the GPU its cost grows with the square of that.
+- On the GPU a burst of a spawn costs its emitter one extra simulation pass over the new particles,
+  and a play one such pass on every frame it spawns in.
+- three orders transparent objects by the position of the object, so every spawn of the effect is
+  ordered against other effects as if it stood where the effect does. Where that shows, set the
+  effect's `renderOrder`.
+- An effect that cannot be spawned at a point throws on the first call. It must have no VFX mesh,
+  no value track and no play without end or over distance. An emitter that moves on the timeline can burst
+  but not play, and one with a ribbon bursts only whole sections of it. The error names the
+  emitter.
+
 ### Compiling ahead
 
 Shaders compile on the first frame the effect is visible in, and that frame can stall. `compile()`
@@ -236,8 +279,8 @@ if (sparks) {
 }
 ```
 
-- `origin` sets the birth point and velocity in world space, and rotation and scale come from the
-  emitter.
+- `origin` sets the birth point and velocity in world space. Its rotation and scale default to the
+  emitter's.
 - Below the `"high"` quality level a burst and a play are thinned (see [Quality](#quality)).
 
 ### Particle births and deaths

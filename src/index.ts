@@ -109,6 +109,7 @@ export type {
   FXEffectPlayOptions,
   FXEffectReaction,
   FXEffectRibbonSpec,
+  FXEffectSpawnOrigin,
   FXEffectSpec,
   FXEffectTrailSpec,
   FXKeyEase,

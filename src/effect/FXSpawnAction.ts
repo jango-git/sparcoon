@@ -43,10 +43,10 @@ export interface FXParticleEventSource {
   onParticleEvent(kind: FXParticleEventKind, listener: FXParticleEventListener): () => void;
 }
 
-/** Where and how a {@link FXSpawnAction} spawns: what its burst or play takes besides its own
- *  numbers. */
+/** Where, when and how a {@link FXSpawnAction} spawns: what its burst or play takes besides its
+ *  own numbers. */
 export type FXSpawnActionOptions = Partial<
-  Pick<FXEmitterBurstOptions, "origin" | "scaleByQuality">
+  Pick<FXEmitterBurstOptions, "delay" | "origin" | "scaleByQuality">
 >;
 
 /**
@@ -72,19 +72,19 @@ export function fireSpawnAction(
 }
 
 /**
- * Throws when `action` cannot be fired by a particle event: a play without end would pile up, one
- * per event, and a play over distance would never spawn - it spawns from where the particle was
- * born or died, which does not move.
+ * Throws when `action` cannot be fired from a point - by a particle event, or by
+ * `FXEffect.spawnAt`: a play without end would pile up, one per firing, and a play over distance
+ * would never spawn - a point does not move.
  */
-export function assertReactionAction(action: FXSpawnAction, subject: string): void {
+export function assertPointAction(action: FXSpawnAction, subject: string): void {
   if (action.kind !== "play") {
     return;
   }
   if (!(action.duration > 0)) {
-    throw new Error(`${subject}: a play fired by a particle event needs a finite duration`);
+    throw new Error(`${subject}: a play fired from a point needs a finite duration`);
   }
   if (action.over === "distance") {
-    throw new Error(`${subject}: a play fired by a particle event cannot count over distance`);
+    throw new Error(`${subject}: a play fired from a point cannot count over distance`);
   }
 }
 
@@ -104,7 +104,7 @@ export function connectReaction(
   action: FXSpawnAction,
   copies: FXInheritCopies = [],
 ): () => void {
-  assertReactionAction(action, "connectReaction");
+  assertPointAction(action, "connectReaction");
   const defaults = Float32Array.from(target.inheritDefaults);
   assertValidInheritCopies(
     copies,

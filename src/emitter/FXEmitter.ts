@@ -1,5 +1,5 @@
 import type { Camera, Material, Mesh, WebGLRenderer } from "three";
-import { Object3D, Vector3 } from "three";
+import { Matrix4, Object3D, Vector3 } from "three";
 
 import type {
   FXBehaviorArtifact,
@@ -15,11 +15,10 @@ import {
 } from "../instancedParticle/primitiveGeometry.js";
 import {
   assertValidNonNegativeNumber,
-  assertValidNumber,
   assertValidPositiveInteger,
   assertValidPositiveNumber,
 } from "../miscellaneous/asserts.js";
-import { FX_IDENTITY_MATRIX } from "../miscellaneous/math.js";
+import { FX_IDENTITY_MATRIX, FX_ZERO_VECTOR } from "../miscellaneous/math.js";
 import {
   assertQualityLevel,
   fxGetQuality,
@@ -58,6 +57,7 @@ import type {
 import {
   asEmissionBasis,
   asParticleEventKind,
+  assertValidSpawnPose,
   EMITTER_DEFAULT_CAST_SHADOW,
   EMITTER_DEFAULT_EXPECTED_CAPACITY,
   EMITTER_DEFAULT_PREWARM_MAX_STEP_COUNT,
@@ -66,6 +66,7 @@ import {
   EMITTER_DEFAULT_SORT_FRACTION,
   FX_EMISSION_BASES,
   FX_PARTICLE_EVENT_KINDS,
+  moveToSpawnPose,
 } from "./FXEmitter.Internal.js";
 import type { FXEmitterDriver, FXParticleDraw } from "./FXEmitterDriver.Internal.js";
 import type { FXAppAssets, FXFromArtifactsOptions } from "./FXFromArtifactsOptions.js";
@@ -1194,13 +1195,14 @@ export class FXEmitter extends Object3D {
   }
 
   // A birth at `origin`, copied at the call: the pose it spawns from - this emitter's, moved to the
-  // origin's position, with the origin's velocity and no spin - and what it inherits.
+  // origin's position and turned and scaled to its rotation and scale where it has them, with the
+  // origin's velocity and no spin - and what it inherits.
   private birthOrigin(origin: FXSpawnOrigin): FXBirthOrigin {
-    const worldMatrix = [...this.worldTransform().worldMatrix];
-    worldMatrix[12] = origin.position[0];
-    worldMatrix[13] = origin.position[1];
-    worldMatrix[14] = origin.position[2];
-    const velocity = origin.velocity ?? ZERO_VECTOR;
+    const worldMatrix = moveToSpawnPose(
+      originMatrix.fromArray(this.worldTransform().worldMatrix),
+      origin,
+    ).toArray();
+    const velocity = origin.velocity ?? FX_ZERO_VECTOR;
     return {
       pose: {
         worldMatrix,
@@ -1215,17 +1217,7 @@ export class FXEmitter extends Object3D {
   }
 
   private assertValidOrigin(origin: FXSpawnOrigin, subject: string): void {
-    for (const [name, vector] of [
-      ["position", origin.position],
-      ["velocity", origin.velocity ?? ZERO_VECTOR],
-    ] as const) {
-      if (vector.length !== 3) {
-        throw new Error(`${subject}.${name}: expected [x, y, z]`);
-      }
-      for (const component of vector) {
-        assertValidNumber(component, `${subject}.${name}`);
-      }
-    }
+    assertValidSpawnPose(origin, subject);
     if (origin.inherited !== undefined) {
       assertValidInherited(origin.inherited, this.defaultInherited.length, `${subject}.inherited`);
     }
@@ -1351,8 +1343,6 @@ const DEAD_HANDLER = -1;
 
 const NO_OP = (): void => undefined;
 
-const ZERO_VECTOR: readonly number[] = [0, 0, 0];
-
 /** A play the emitter runs: what {@link FXEmitter.play} started, and how far it has got. */
 interface FXActivePlay {
   readonly handler: number;
@@ -1410,6 +1400,8 @@ interface FXDueBirth {
   readonly matrix: readonly number[] | undefined;
   readonly origin: FXBirthOrigin | undefined;
 }
+
+const originMatrix = new Matrix4();
 
 function sameMatrix(a: readonly number[], b: readonly number[]): boolean {
   for (let i = 0; i < 16; i += 1) {

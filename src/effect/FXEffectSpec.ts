@@ -5,7 +5,7 @@ import type {
   FXParticleKernelArtifact,
   FXRenderArtifactsByGLSLTier,
 } from "../artifact/FXArtifact.js";
-import type { FXParticleEventKind } from "../emitter/FXEmitter.Internal.js";
+import type { FXParticleEventKind, FXSpawnOrigin } from "../emitter/FXEmitter.Internal.js";
 import type { FXInheritCopies } from "../emitter/FXInheritance.js";
 import type { FXQualityLevel } from "../quality/FXQuality.js";
 import type { FXStripKind, FXStripOptions } from "../strip/FXStripOptions.js";
@@ -232,4 +232,27 @@ export interface FXEffectOptions {
    * Without it the `"baseline"` artifact is used.
    */
   readonly renderer?: WebGLRenderer;
+  /**
+   * How many spawns of the effect overlap at most, for an effect spawned at many points
+   * ({@link FXEffect.spawnAt}): every emitter holds that many times the particles the editor sized
+   * it for. An integer >= 1. default 1
+   */
+  readonly overlap?: number;
+}
+
+/**
+ * Where {@link FXEffect.spawnAt} spawns the effect from: as if the effect stood at `position`,
+ * turned to `quaternion` and scaled to `scale`, and moved at `velocity`. Values are copied at the
+ * call.
+ */
+export interface FXEffectSpawnOrigin extends Omit<
+  FXSpawnOrigin,
+  "quaternion" | "scale" | "inherited"
+> {
+  /** `[x, y, z, w]` in world space. default the effect's world rotation */
+  readonly quaternion?: readonly number[];
+  /** `[x, y, z]` in world space. default the effect's world scale */
+  readonly scale?: readonly number[];
+  /** What the births of each emitter inherit, by its name (see `FXSpawnOrigin.inherited`). */
+  readonly inherited?: Readonly<Record<string, ArrayLike<number>>>;
 }

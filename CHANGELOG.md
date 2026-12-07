@@ -5,6 +5,20 @@ Every notable change to sparcoon, as it affects a game playing effects exported 
 major is 0, a minor release may change what an exported effect is made of, and an effect plays only
 on the minor it was built for - after such an update, re-export every effect.
 
+## 0.27.1 - 2026-12-07
+
+Effects exported for 0.27.0 play as they are.
+
+### Added
+
+- `FXEffect.spawnAt` fires the effect's timeline once from a point, as if the effect stood there.
+  The spawns of all calls share the effect's emitters, so an effect fired many times a second, such
+  as a shot or a hit, costs one tick and one draw call per emitter per frame instead of one per
+  copy. `overlap` in the effect's options sizes the emitters for the spawns alive at once. Which
+  effects can be spawned at a point is in [Spawning at a point](README.md#spawning-at-a-point).
+- A spawn origin of `burst` and `play` takes a `quaternion` and a `scale`. Without them the births
+  keep the emitter's rotation and scale, as before.
+
 ## 0.27.0 - 2026-12-07
 
 ### Added

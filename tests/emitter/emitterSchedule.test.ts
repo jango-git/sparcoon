@@ -1,3 +1,4 @@
+import { Matrix4, Quaternion, Vector3 } from "three";
 import { afterEach, describe, expect, it } from "vitest";
 
 import type { FXEmitterTransform } from "../../src/artifact/FXArtifact";
@@ -200,6 +201,44 @@ describe("spawning at an origin", () => {
     expect(poses[0].worldMatrix.slice(12, 15)).toEqual([1, 2, 3]);
     expect(poses[0].velocity).toEqual([0, 4, 0]);
     expect(poses[0].angularVelocity).toEqual([0, 0, 0]);
+  });
+
+  it("spawns turned and scaled as the origin gives, at its position", () => {
+    const world = newWorld();
+    const poses: FXEmitterTransform[] = [];
+    const emitter = emitterIn(world, poses);
+    emitter.rotation.x = 1;
+    emitter.scale.set(3, 3, 3);
+    emitter.updateMatrixWorld();
+    const half = Math.SQRT1_2;
+    emitter.burst(1, {
+      origin: { position: [1, 2, 3], quaternion: [0, 2 * half, 0, 2 * half], scale: [2, 1, 1] },
+    });
+    world.update(0.1);
+
+    const expected = new Matrix4().compose(
+      new Vector3(1, 2, 3),
+      new Quaternion(0, half, 0, half),
+      new Vector3(2, 1, 1),
+    );
+    expect(poses).toHaveLength(1);
+    poses[0].worldMatrix.forEach((value, index) => {
+      expect(value).toBeCloseTo(expected.elements[index], 6);
+    });
+  });
+
+  it("rejects a rotation that is not four finite numbers, not all zero", () => {
+    const world = newWorld();
+    const emitter = emitterIn(world);
+    expect(() =>
+      emitter.burst(1, { origin: { position: [0, 0, 0], quaternion: [0, 0, 1] } }),
+    ).toThrow(/\[x, y, z, w\]/);
+    expect(() =>
+      emitter.burst(1, { origin: { position: [0, 0, 0], quaternion: [0, 0, 0, 0] } }),
+    ).toThrow(/nonzero/);
+    expect(() => emitter.burst(1, { origin: { position: [0, 0, 0], scale: [1, 1] } })).toThrow(
+      /scale/,
+    );
   });
 
   it("seeds an origin birth after the tick's own, so both backends number them alike", () => {

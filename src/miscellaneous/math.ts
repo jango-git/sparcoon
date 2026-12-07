@@ -1,5 +1,8 @@
 export const EPSILON = 1e-6;
 
+/** The zero 3-vector. Shared: never written. */
+export const FX_ZERO_VECTOR: readonly number[] = [0, 0, 0];
+
 /** The 4x4 zero matrix. Shared: never written. */
 export const FX_ZERO_MATRIX: readonly number[] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
 

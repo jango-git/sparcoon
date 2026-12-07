@@ -3,8 +3,11 @@ import {
   type Camera,
   type Data3DTexture,
   Group,
+  Matrix4,
   Mesh,
-  type Object3D,
+  Object3D,
+  Quaternion,
+  Vector3,
   type WebGLRenderer,
 } from "three";
 
@@ -15,10 +18,14 @@ import type {
 } from "../artifact/FXArtifact.js";
 import { ownValue } from "../artifact/FXValueSlots.Internal.js";
 import type { FXEmitterSortOptions } from "../emitter/FXEmitter.Internal.js";
-import { asParticleEventKind } from "../emitter/FXEmitter.Internal.js";
+import {
+  asParticleEventKind,
+  assertValidSpawnPose,
+  moveToSpawnPose,
+} from "../emitter/FXEmitter.Internal.js";
 import { cameraUseOf, FXEmitter, type FXPreparedEmitter } from "../emitter/FXEmitter.js";
 import type { FXAppAssets } from "../emitter/FXFromArtifactsOptions.js";
-import { assertValidInheritCopies } from "../emitter/FXInheritance.js";
+import { assertValidInheritCopies, assertValidInherited } from "../emitter/FXInheritance.js";
 import { whenProgramsSettle } from "../emitter/FXLinkedProgram.Internal.js";
 import { particleSlotLayout } from "../instancedParticle/FXParticleSlot.js";
 import { warnInDevelopment } from "../miscellaneous/asserts.js";
@@ -37,17 +44,19 @@ import {
 } from "./FXEffectSampling.Internal.js";
 import type {
   FXEffectEmitterSpec,
+  FXEffectEvent,
   FXEffectEventMap,
   FXEffectMeshSpec,
   FXEffectOptions,
   FXEffectPlayOptions,
+  FXEffectSpawnOrigin,
   FXEffectSpec,
   FXEffectStripSpec,
   FXTransform,
   FXTransformChannel,
 } from "./FXEffectSpec.js";
 import { checkRuntimeVersion } from "./FXRuntimeVersion.Internal.js";
-import { assertReactionAction, connectReaction, fireSpawnAction } from "./FXSpawnAction.js";
+import { assertPointAction, connectReaction, fireSpawnAction } from "./FXSpawnAction.js";
 
 const VECTOR_COMPONENTS: readonly ["x", "y", "z", "w"] = ["x", "y", "z", "w"];
 const PARAMETER_UNIFORM_PREFIX = "u_param_";
@@ -266,6 +275,19 @@ interface FXPreparedEffectEmitter {
   readonly renders: readonly FXRenderArtifact[];
 }
 
+/** A timeline event of an emitter as {@link FXEffect.spawnAt} fires it, with the emitter's local
+ *  pose in the effect sampled at the event's time. */
+interface FXPointEvent {
+  readonly event: FXEffectEvent;
+  readonly transform: FXTransform;
+}
+
+/** What {@link FXEffect.spawnAt} fires on one built emitter. */
+interface FXPointSpawn {
+  readonly entry: FXEffectEmitterEntry;
+  readonly events: readonly FXPointEvent[];
+}
+
 /** A VFX mesh of the effect as built, as {@link FXEffectEmitterEntry} for an emitter. */
 interface FXEffectMeshEntry {
   readonly specification: FXEffectMeshSpec;
@@ -308,6 +330,8 @@ export abstract class FXEffect extends Group<FXEffectEventMap> {
   // `"drained"` went out for this playback.
   private drained = false;
   private disposed = false;
+  // What spawnAt fires, or why the effect cannot be spawned at a point; read on its first call.
+  private pointSpawns: readonly FXPointSpawn[] | Error | undefined;
 
   protected constructor(
     specification: FXEffectSpec,
@@ -318,6 +342,12 @@ export abstract class FXEffect extends Group<FXEffectEventMap> {
     checkRuntimeVersion(specification);
     this.specification = specification;
     this.world = options.world ?? FXWorld.getDefault();
+    const overlap = options.overlap ?? 1;
+    if (!Number.isInteger(overlap) || overlap < 1) {
+      throw new RangeError(
+        `FXEffect.options.overlap: expected an integer >= 1, got ${String(overlap)}`,
+      );
+    }
     applyTransform(this, specification.transform);
     const { geometries, meshes, volumes } = namedAssets(assets);
     if (options.renderer !== undefined) {
@@ -375,7 +405,7 @@ export abstract class FXEffect extends Group<FXEffectEventMap> {
           geometries,
           meshes,
           volumes,
-          expectedCapacity: emitterSpec.expectedCapacity,
+          expectedCapacity: emitterSpec.expectedCapacity * overlap,
           ...(emitterSpec.maxLifetime === undefined
             ? {}
             : { maxLifetime: emitterSpec.maxLifetime }),
@@ -439,6 +469,51 @@ export abstract class FXEffect extends Group<FXEffectEventMap> {
     this.playing = false;
     this.resetTransport();
     this.driveFrame(0);
+  }
+
+  /**
+   * Fires every event of the timeline once, as if the effect stood at `origin`: each burst and
+   * play on its emitter, after its time on the timeline, from the emitter's pose in the effect at
+   * that time. The pose, velocity and inheritance are fixed at the call, so several calls in one
+   * frame spawn each from its own point. Neither the timeline nor the effect's objects move: the
+   * particles of every call share the effect's emitters, which simulate while they have particles.
+   * {@link play} and {@link stop} clear them as well.
+   * @throws When the effect cannot be spawned at a point: it has a VFX mesh, a value track, a play
+   *   without end or over distance, a play on an emitter that moves on the timeline, or a ribbon
+   *   whose bursts are not whole sections (a count that is not a multiple of its `section`, or a
+   *   play). Checked against every emitter of the effect, built at this quality level or not. Also
+   *   when `origin` is not a whole pose, names an emitter the effect does not have, or hands one
+   *   the wrong number of values to inherit.
+   */
+  public spawnAt(origin: FXEffectSpawnOrigin): void {
+    if (this.disposed) {
+      return;
+    }
+    if (this.pointSpawns === undefined) {
+      try {
+        this.pointSpawns = pointSpawnsOf(this.specification, this.emitters);
+      } catch (error) {
+        this.pointSpawns = error as Error;
+      }
+    }
+    if (this.pointSpawns instanceof Error) {
+      throw this.pointSpawns;
+    }
+    assertValidSpawnPose(origin, "FXEffect.spawnAt.origin");
+    this.assertValidInheritedByName(origin.inherited);
+
+    this.updateWorldMatrix(true, false);
+    moveToSpawnPose(spawnMatrix.copy(this.matrixWorld), origin);
+    emitterOrigin.velocity = origin.velocity;
+
+    for (const { entry, events } of this.pointSpawns) {
+      emitterOrigin.inherited = origin.inherited?.[entry.specification.name];
+      for (const { event, transform } of events) {
+        this.placeAtEvent(entry, transform);
+        pointSpawnOptions.delay = event.time;
+        fireSpawnAction(entry.emitter, event, pointSpawnOptions);
+      }
+    }
   }
 
   /**
@@ -586,6 +661,41 @@ export abstract class FXEffect extends Group<FXEffectEventMap> {
     this.world.unregisterEffect(this);
     this.destroyContents();
     this.removeFromParent();
+  }
+
+  /** Throws unless every name of `inherited` is an emitter of the effect, handed as many values
+   *  as its births inherit. */
+  private assertValidInheritedByName(inherited: FXEffectSpawnOrigin["inherited"]): void {
+    for (const name in inherited) {
+      const emitterSpec = this.specification.emitters.find((each) => each.name === name);
+      if (emitterSpec === undefined) {
+        throw new Error(`FXEffect.spawnAt.origin.inherited: the effect has no emitter "${name}"`);
+      }
+      assertValidInherited(
+        inherited[name],
+        emitterSpec.behavior.inherit?.stride ?? 0,
+        `FXEffect.spawnAt.origin.inherited.${name}`,
+      );
+    }
+  }
+
+  /**
+   * Fills the pose of {@link emitterOrigin} for `entry`'s emitter standing at `transform` in an
+   * effect posed by {@link spawnMatrix}. A live channel keeps the emitter's own value.
+   */
+  private placeAtEvent(entry: FXEffectEmitterEntry, transform: FXTransform): void {
+    const { emitter, specification } = entry;
+    eventPose.position.copy(emitter.position);
+    eventPose.quaternion.copy(emitter.quaternion);
+    eventPose.scale.copy(emitter.scale);
+    applyTransform(eventPose, transform, specification.liveChannels);
+    eventPose.updateMatrix();
+    eventMatrix
+      .multiplyMatrices(spawnMatrix, eventPose.matrix)
+      .decompose(eventPosition, eventRotation, eventScale);
+    eventPosition.toArray(emitterOrigin.position);
+    eventRotation.toArray(emitterOrigin.quaternion);
+    eventScale.toArray(emitterOrigin.scale);
   }
 
   /** Builds the prepared emitters, by their index in the spec, and connects their reactions. */
@@ -828,6 +938,92 @@ export abstract class FXEffect extends Group<FXEffectEventMap> {
   }
 }
 
+/** The effect's pose at a {@link FXEffect.spawnAt} call, and the pose of one emitter in it. */
+const spawnMatrix = new Matrix4();
+const eventPose = new Object3D();
+const eventMatrix = new Matrix4();
+const eventPosition = new Vector3();
+const eventRotation = new Quaternion();
+const eventScale = new Vector3();
+
+/** The origin {@link FXEffect.spawnAt} hands each emitter, refilled per event: an emitter copies
+ *  it at the call. */
+const emitterOrigin: {
+  position: number[];
+  quaternion: number[];
+  scale: number[];
+  velocity: readonly number[] | undefined;
+  inherited: ArrayLike<number> | undefined;
+} = {
+  position: [0, 0, 0],
+  quaternion: [0, 0, 0, 1],
+  scale: [1, 1, 1],
+  velocity: undefined,
+  inherited: undefined,
+};
+
+/** A spawn from {@link emitterOrigin} after the event's time, refilled per event. */
+const pointSpawnOptions: { origin: typeof emitterOrigin; delay: number } = {
+  origin: emitterOrigin,
+  delay: 0,
+};
+
+/**
+ * What {@link FXEffect.spawnAt} fires on each emitter of `specification` that is `built`: its
+ * timeline events with its pose at each. Checked against every emitter, built or not, so that the
+ * answer does not depend on the quality level.
+ * @throws When the effect cannot be spawned at a point (see {@link FXEffect.spawnAt}).
+ */
+function pointSpawnsOf(
+  specification: FXEffectSpec,
+  built: readonly FXEffectEmitterEntry[],
+): readonly FXPointSpawn[] {
+  const subject = "FXEffect.spawnAt";
+  if (specification.meshes.length > 0) {
+    throw new Error(`${subject}: the effect has VFX meshes, which cannot be spawned at a point`);
+  }
+  const spawns: FXPointSpawn[] = [];
+  for (const emitterSpec of specification.emitters) {
+    const emitterSubject = `${subject}: emitter "${emitterSpec.name}"`;
+    if (emitterSpec.tracks.length > 0) {
+      throw new Error(`${emitterSubject} has a value track, which every spawn would share`);
+    }
+    const moves = emitterSpec.transformTracks.length > 0;
+    const section = emitterSpec.ribbon?.section ?? 0;
+    for (const event of emitterSpec.events) {
+      assertPointAction(event, emitterSubject);
+      if (event.kind === "play" && moves) {
+        throw new Error(
+          `${emitterSubject} moves on the timeline, so its plays cannot spawn at a point`,
+        );
+      }
+      if (
+        emitterSpec.ribbon !== undefined &&
+        (event.kind === "play" || section === 0 || event.count % section !== 0)
+      ) {
+        throw new Error(
+          `${emitterSubject} draws a ribbon, so each spawn at a point must burst whole sections of it`,
+        );
+      }
+    }
+    const entry = built.find((each) => each.specification === emitterSpec);
+    if (entry !== undefined && emitterSpec.events.length > 0) {
+      spawns.push({
+        entry,
+        events: emitterSpec.events.map((event) => ({
+          event,
+          transform: sampleTransform(
+            emitterSpec.transform,
+            emitterSpec.transformTracks,
+            event.time,
+          ),
+        })),
+      });
+    }
+  }
+  return spawns;
+}
+
 /** The options of each strip `emitterSpec` has, its render artifact resolved for the tier. */
 function stripOptionsOf(
   emitterSpec: FXEffectEmitterSpec,
@@ -883,7 +1079,7 @@ function sortOptionsOf(emitterSpec: FXEffectEmitterSpec): FXEmitterSortOptions |
  * on the CPU, the only simulation that sees its particles' births and deaths. Every reaction is
  * checked, built or not.
  * @throws On a reaction naming an emitter the effect does not have, one naming no particle event,
- *   one that cannot be fired by a particle event (see {@link assertReactionAction}), or one whose
+ *   one that cannot be fired from a point (see {@link assertPointAction}), or one whose
  *   copies do not fit its source's slot and its emitter's inherit layout (see
  *   {@link assertValidInheritCopies}).
  */
@@ -910,7 +1106,7 @@ function reactionSources(
             "particle event",
         );
       }
-      assertReactionAction(reaction, `FXEffect: emitter "${emitter.name}"`);
+      assertPointAction(reaction, `FXEffect: emitter "${emitter.name}"`);
       // A source is built on the CPU, so its slot is its JS behavior's.
       assertValidInheritCopies(
         reaction.copies ?? [],
