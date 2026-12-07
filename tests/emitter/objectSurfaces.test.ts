@@ -101,13 +101,13 @@ function sampling(
   return {
     ...base,
     [field]: { s: name },
-    spawn(slots, start, count, seed, bindings, emitter, inherited): void {
+    spawn(slots, start, count, seed, bindings, emitter, inherited, quality): void {
       seen.push({
         table: bindings["s"]?.value,
         bones: bindings[names.bones]?.value,
         entries: Float32Array.from(bindings[names.entries]?.value as Float32Array),
       });
-      base.spawn?.(slots, start, count, seed, bindings, emitter, inherited);
+      base.spawn?.(slots, start, count, seed, bindings, emitter, inherited, quality);
     },
   };
 }

@@ -25,6 +25,7 @@ function frame(over: Partial<FXDrawInputs> = {}): FXDrawInputs {
     objectVelocity: [0, 0, 0],
     objectAngularVelocity: [0, 0, 0],
     seed: 0,
+    quality: 2,
     ...over,
   };
 }

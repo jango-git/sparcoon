@@ -2,7 +2,7 @@ import type { FXRenderArtifact } from "../artifact/FXArtifact.js";
 import { simulationSpaceOf } from "../emitter/FXSimulationFrame.Internal.js";
 
 /**
- * @internal How the shaders of a render take the simulation space its particle data is in to the
+ * How the shaders of a render take the simulation space its particle data is in to the
  * camera and the lights. The world needs nothing but the view matrix. The emitter's frame goes
  * through three's per-object matrices, which already compose the emitter's `matrixWorld`.
  */
