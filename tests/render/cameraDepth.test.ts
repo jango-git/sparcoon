@@ -6,7 +6,7 @@ import {
   PerspectiveCamera,
   Scene,
   type ShaderMaterial,
-  Vector2,
+  Vector4,
   type WebGLRenderer,
   type WebGLRenderTarget,
 } from "three";
@@ -34,16 +34,27 @@ function colorMaterial(render: FXRenderArtifact): ShaderMaterial {
   return new FXArtifactMaterial(render).buildThreeMaterial(layout) as ShaderMaterial;
 }
 
-/** A renderer drawing into `target` (null: the canvas, 800x600 device pixels). */
-function rendererInto(target: WebGLRenderTarget | null): WebGLRenderer {
+/**
+ * A renderer drawing into `target` (null: the canvas, 800x600 device pixels) through `viewport`,
+ * by default the whole target.
+ */
+function rendererInto(
+  target: WebGLRenderTarget | null,
+  viewport = target === null ? new Vector4(0, 0, 800, 600) : target.viewport,
+): WebGLRenderer {
   return {
     getRenderTarget: () => target,
-    getDrawingBufferSize: (size: Vector2) => size.set(800, 600),
+    getCurrentViewport: (out: Vector4) => out.copy(viewport),
   } as unknown as WebGLRenderer;
 }
 
 function targetWith(depthTexture: DepthTexture | null): WebGLRenderTarget {
-  return { width: 400, height: 300, depthTexture } as unknown as WebGLRenderTarget;
+  return {
+    width: 400,
+    height: 300,
+    viewport: new Vector4(0, 0, 400, 300),
+    depthTexture,
+  } as unknown as WebGLRenderTarget;
 }
 
 type DrawHook = (renderer: WebGLRenderer, scene: Scene, camera: Camera) => void;
@@ -60,14 +71,16 @@ function draw(material: ShaderMaterial, renderer: WebGLRenderer, camera: Camera)
 function depthUniforms(material: ShaderMaterial): {
   texture: unknown;
   projection: number[];
-  frame: number[];
+  viewport: number[];
 } {
   return {
     texture: material.uniforms["fxCameraDepth"].value,
     projection: (
       material.uniforms["fxCameraDepthProjection"].value as { toArray(): number[] }
     ).toArray(),
-    frame: (material.uniforms["fxCameraDepthFrame"].value as { toArray(): number[] }).toArray(),
+    viewport: (
+      material.uniforms["fxCameraDepthViewport"].value as { toArray(): number[] }
+    ).toArray(),
   };
 }
 
@@ -107,39 +120,50 @@ describe("camera depth", () => {
     draw(material, rendererInto(null), main);
     let bound = depthUniforms(material);
     expect(bound.texture).toBe(near);
-    expect(bound.frame).toEqual([1 / 800, 1 / 600, 1]);
+    expect(bound.viewport).toEqual([0, 0, 1 / 800, 1 / 600]);
     expect(decode(bound.projection, 0)).toBeCloseTo(0.1, 6);
     expect(decode(bound.projection, 1)).toBeCloseTo(100, 3);
 
     draw(material, rendererInto(targetWith(null)), minimap);
     bound = depthUniforms(material);
     expect(bound.texture).toBe(far);
-    expect(bound.frame).toEqual([1 / 400, 1 / 300, 1]);
+    expect(bound.viewport).toEqual([0, 0, 1 / 400, 1 / 300]);
     expect(decode(bound.projection, 0)).toBeCloseTo(1, 6);
     expect(decode(bound.projection, 0.5)).toBeCloseTo(25.5, 6);
     expect(decode(bound.projection, 1)).toBeCloseTo(50, 6);
+  });
+
+  it("maps the depth onto the viewport being drawn, not the whole target", () => {
+    const material = colorMaterial(fadingArtifact());
+    const camera = new PerspectiveCamera();
+    fxSetCameraDepth(camera, new DepthTexture(640, 480));
+    draw(material, rendererInto(null, new Vector4(16, 8, 640, 480)), camera);
+    expect(depthUniforms(material).viewport).toEqual([16, 8, 1 / 640, 1 / 480]);
+    expect(material.fragmentShader).toContain(
+      "vec2 uv = (gl_FragCoord.xy - fxCameraDepthViewport.xy) * fxCameraDepthViewport.zw;",
+    );
   });
 
   it("draws hard for a camera without depth, and once its depth is taken away", () => {
     const material = colorMaterial(fadingArtifact());
     const camera = new PerspectiveCamera();
     draw(material, rendererInto(null), camera);
-    expect(depthUniforms(material).frame[2]).toBe(0);
+    expect(depthUniforms(material).viewport[2]).toBe(0);
     expect(depthUniforms(material).texture).toBeNull();
 
     fxSetCameraDepth(camera, new DepthTexture(1, 1));
     draw(material, rendererInto(null), camera);
-    expect(depthUniforms(material).frame[2]).toBe(1);
+    expect(depthUniforms(material).viewport[2]).not.toBe(0);
 
     fxSetCameraDepth(camera, undefined);
     draw(material, rendererInto(null), camera);
-    expect(depthUniforms(material).frame[2]).toBe(0);
+    expect(depthUniforms(material).viewport[2]).toBe(0);
     expect(depthUniforms(material).texture).toBeNull();
 
     fxSetCameraDepth(camera, new DepthTexture(1, 1));
     fxSetCameraDepth(camera, null);
     draw(material, rendererInto(null), camera);
-    expect(depthUniforms(material).frame[2]).toBe(0);
+    expect(depthUniforms(material).viewport[2]).toBe(0);
     expect(depthUniforms(material).texture).toBeNull();
   });
 
@@ -150,7 +174,7 @@ describe("camera depth", () => {
     fxSetCameraDepth(camera, depth);
     draw(material, rendererInto(targetWith(depth)), camera);
     expect(depthUniforms(material).texture).toBeNull();
-    expect(depthUniforms(material).frame[2]).toBe(0);
+    expect(depthUniforms(material).viewport[2]).toBe(0);
     // Another target (the main pass into an offscreen buffer) samples it.
     draw(material, rendererInto(targetWith(new DepthTexture(400, 300))), camera);
     expect(depthUniforms(material).texture).toBe(depth);

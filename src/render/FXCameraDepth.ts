@@ -11,15 +11,16 @@ const cameraDepths = new WeakMap<Camera, Texture>();
  * simulations find no surface, so leave it unset where depth is unsupported or not wanted.
  *
  * `depth` holds the window depth in its red channel - a `DepthTexture`, or a resolved copy of one -
- * laid out like the frame the camera draws into: rendered through the same viewport, at any
- * resolution. The host renders it (a depth pre-pass, or a copy of the depth buffer after the opaque
- * pass) and keeps it current, e.g. across a resize; effects never need rebinding. A camera drawing
- * into the target that owns `depth` - its own pre-pass - draws those graphs hard too, since
- * sampling the depth being written is a feedback loop.
+ * with the camera's whole view filling it, at any resolution. The camera may draw through any
+ * viewport, a part of the canvas or target included. The host renders it (a depth pre-pass, or a
+ * copy of the depth buffer after the opaque pass) and keeps it current, e.g. across a resize;
+ * effects never need rebinding. A camera drawing into the target that owns `depth` - its own
+ * pre-pass - draws those graphs hard too, since sampling the depth being written is a feedback
+ * loop.
  *
  * A simulation reads the depth of the frame drawn before its tick, with the camera as it stood
  * after the tick before - so move the camera before `FXWorld.update`, not between it and the
- * render - and maps the camera's whole view onto the whole texture.
+ * render.
  *
  * Not supported: a logarithmic or reversed depth buffer, and one camera drawing two different views
  * in a frame (give each view its own camera).

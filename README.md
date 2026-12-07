@@ -373,8 +373,10 @@ renderer.setRenderTarget(null);
 renderer.render(scene, camera);
 ```
 
-- Any depth texture of the same viewport at any resolution works, for example from a separate pass,
-  a copy of the depth buffer or post-processing. Keeping it current, resizes included, is up to you.
+- Any depth texture works, at any resolution, for example from a separate pass, a copy of the depth
+  buffer or post-processing, as long as the camera's whole view fills it. The camera itself may
+  draw into a part of the canvas or target through `renderer.setViewport`. Keeping the depth
+  current, resizes included, is up to you.
 - Without depth, Depth Fade draws hard edges and Depth Sample finds no surface. Depth Fade also
   draws hard edges into the target that owns the camera's depth.
 - Do not give a camera the depth of a target another camera draws the effects into.
@@ -386,8 +388,6 @@ Collisions with the depth have rules of their own:
   Sample finds no surface.
 - A tick reads the depth of the frame rendered before it, so collisions lag one frame behind the
   scene. Move the camera before `FXWorld.update`, not between it and `renderer.render`.
-- The camera's whole view has to fill the depth texture. A view drawn into a part of the target
-  (a viewport smaller than the target) is not supported.
 - Only what the depth holds collides: opaque surfaces in view. Particles off screen, behind the
   camera or more than the node's thickness behind a surface find none.
 - An emitter collides with the depth of its `camera`, the effect's `options.camera` unless changed.

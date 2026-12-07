@@ -5,7 +5,7 @@ Every notable change to sparcoon, as it affects a game playing effects exported 
 major is 0, a minor release may change what an exported effect is made of, and an effect plays only
 on the minor it was built for - after such an update, re-export every effect.
 
-## Unreleased
+## 0.27.0 - 2026-12-07
 
 ### Added
 
@@ -41,6 +41,10 @@ on the minor it was built for - after such an update, re-export every effect.
 
 ### Fixed
 
+- Depth Fade faded particles out where the scene was not, at a spot shifted and stretched from the
+  real one, when the camera drew into a part of the canvas or target through
+  `renderer.setViewport`, for example at a dynamic resolution. It now fades at the scene's surfaces
+  through any viewport.
 - A lit particle or VFX mesh of a rotated emitter or mesh received shadows offset along its normal
   turned by that rotation twice, under a light with `shadow.normalBias`. The offset now follows the
   normal it is shaded with.
