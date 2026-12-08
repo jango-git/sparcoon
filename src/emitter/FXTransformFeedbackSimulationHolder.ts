@@ -48,6 +48,7 @@ import {
   type FXObjectPoseRegistry,
   FXObjectPoses,
 } from "./FXObjectPose.Internal.js";
+import type { FXProgramUniform, FXProgramUniforms } from "./FXProgramUniforms.Internal.js";
 
 /**
  * @internal A pass's births under the ring's cursor/overwrite scheme: `count` slots from `start`, the
@@ -81,7 +82,6 @@ export class FXTransformFeedbackSimulationHolder {
 
   private readonly gl: WebGL2RenderingContext;
   private readonly programLease: FXContextLease<FXLinkedProgram>;
-  private readonly vao: WebGLVertexArrayObject;
   // This emitter's own bindings - its parameters and draw uniforms - never the shared artifact's.
   private readonly bindings: Record<string, FXValueSlot<FXKernelUniformValue>>;
   /** The poses of the kernel's object surfaces, which {@link advance} moves on. */
@@ -105,6 +105,8 @@ export class FXTransformFeedbackSimulationHolder {
   private readonly compute: FXParticleKernelArtifact["compute"];
   // The inherited values a pass uploads, whole vec4s (see FX_TRANSFORM_FEEDBACK_INHERITED_UNIFORM).
   private inheritedVectors = new Float32Array(4);
+  // The birth ages a pass uploads: the first one and the step.
+  private readonly birthAges: number[] = [0, 0];
 
   // A new seed every tick, so `rand()` draws differ between ticks and between successive rebirths
   // of one slot. Wraparound is harmless: it only feeds a hash.
@@ -155,8 +157,9 @@ export class FXTransformFeedbackSimulationHolder {
     this.bindings = ownSlots(artifact.bindings);
     this.compute = artifact.compute;
 
-    // Shared by every holder of this kernel: safe, as every pass sets all of its uniforms. Last,
-    // so the checks above never wait for its build.
+    // Shared by every holder of this kernel: safe, as every holder sets its uniforms through the
+    // program's own table (see FXLinkedProgram.uniforms). Last, so the checks above never wait for
+    // its build.
     try {
       assertFitsTextureUnits(gl, this.textures.length);
       this.programLease = acquireKernelProgram(gl, artifact);
@@ -166,12 +169,8 @@ export class FXTransformFeedbackSimulationHolder {
       throw error;
     }
     this.binding = new FXProgramBinding(this.programLease.resource, (program) =>
-      bindProgram(gl, program, this.bindings, this.poses, this.textures),
+      bindProgram(program, this.bindings, this.poses, this.textures),
     );
-
-    // Own VAO, separate from three's, so raw attribute setup cannot corrupt its cache. The state
-    // reset after each pass (see tick()) corrects the raw bindVertexArray call.
-    this.vao = gl.createVertexArray();
   }
 
   /** The program the passes run, building or built. */
@@ -310,7 +309,6 @@ export class FXTransformFeedbackSimulationHolder {
     releaseTextureSources(this.textures);
     this.poses.release();
     this.programLease.release();
-    this.gl.deleteVertexArray(this.vao);
   }
 
   /** Sets each named binding in place, as `FXSimulationHolder.applyBindingValues`. */
@@ -354,29 +352,11 @@ export class FXTransformFeedbackSimulationHolder {
     gl.disable(gl.RASTERIZER_DISCARD);
   }
 
-  /** Binds the program and wires the read half's slot fields as its vertex inputs. */
+  /** Binds the program and the vertex array reading the mesh's current half as its inputs. */
   private bindProgramAndInputs(mesh: FXTransformFeedbackParticle): void {
-    const gl = this.gl;
     // Set through the renderer's state, so three's current-program cache stays correct.
     this.renderer.state.useProgram(this.programLease.resource.program);
-    gl.bindVertexArray(this.vao);
-
-    const slotBytes = this.slot.stride * Float32Array.BYTES_PER_ELEMENT;
-    gl.bindBuffer(gl.ARRAY_BUFFER, mesh.readBuffer());
-    // A field's index is its input location (see FXSlotLayout).
-    const { fields } = this.slot;
-    for (let location = 0; location < fields.length; location += 1) {
-      const field = fields[location];
-      gl.vertexAttribPointer(
-        location,
-        field.components,
-        gl.FLOAT,
-        false,
-        slotBytes,
-        field.offset * Float32Array.BYTES_PER_ELEMENT,
-      );
-      gl.enableVertexAttribArray(location);
-    }
+    mesh.bindReadInputs();
   }
 
   private setUniforms(
@@ -387,7 +367,6 @@ export class FXTransformFeedbackSimulationHolder {
     inherited: Float32Array,
     capacity: number,
   ): void {
-    const gl = this.gl;
     const vectorLength = Math.max(4, Math.ceil(inherited.length / 4) * 4);
     if (this.inheritedVectors.length === vectorLength) {
       this.inheritedVectors.fill(0);
@@ -395,63 +374,26 @@ export class FXTransformFeedbackSimulationHolder {
       this.inheritedVectors = new Float32Array(vectorLength);
     }
     this.inheritedVectors.set(inherited);
-    gl.uniform4fv(
-      binding.uniformLocations[FX_TRANSFORM_FEEDBACK_INHERITED_UNIFORM],
-      this.inheritedVectors,
-    );
-    gl.uniform1i(
-      binding.uniformLocations[FX_TRANSFORM_FEEDBACK_RAND_SEED_UNIFORM],
-      this.randSeedCounter,
-    );
-    gl.uniform1i(
-      binding.uniformLocations[FX_TRANSFORM_FEEDBACK_SPAWN_RANGE_START_UNIFORM],
-      spawnRange.start,
-    );
-    gl.uniform1i(
-      binding.uniformLocations[FX_TRANSFORM_FEEDBACK_SPAWN_RANGE_COUNT_UNIFORM],
-      spawnRange.count,
-    );
-    gl.uniform1i(
-      binding.uniformLocations[FX_TRANSFORM_FEEDBACK_SPAWN_ID_BASE_UNIFORM],
-      this.spawnIdBase,
-    );
-    gl.uniform1i(
-      binding.uniformLocations[FX_TRANSFORM_FEEDBACK_BIRTH_AGE_COUNT_UNIFORM],
-      spawnRange.aged?.count ?? 0,
-    );
+    const { fixed } = binding;
+    fixed.inherited?.set(this.inheritedVectors);
+    fixed.randSeed?.set(this.randSeedCounter);
+    fixed.spawnRangeStart?.set(spawnRange.start);
+    fixed.spawnRangeCount?.set(spawnRange.count);
+    fixed.spawnIdBase?.set(this.spawnIdBase);
+    fixed.birthAgeCount?.set(spawnRange.aged?.count ?? 0);
     const ages = spawnRange.aged?.ages;
-    gl.uniform2f(
-      binding.uniformLocations[FX_TRANSFORM_FEEDBACK_BIRTH_AGES_UNIFORM],
-      ages?.first ?? 0,
-      ages?.step ?? 0,
-    );
-    gl.uniform1i(binding.uniformLocations[FX_TRANSFORM_FEEDBACK_CAPACITY_UNIFORM], capacity);
-    gl.uniform1f(binding.uniformLocations[FX_TRANSFORM_FEEDBACK_DELTA_TIME_UNIFORM], deltaTime);
-    gl.uniform1f(binding.uniformLocations[FX_TRANSFORM_FEEDBACK_QUALITY_UNIFORM], this.quality);
+    this.birthAges[0] = ages?.first ?? 0;
+    this.birthAges[1] = ages?.step ?? 0;
+    fixed.birthAges?.set(this.birthAges);
+    fixed.capacity?.set(capacity);
+    fixed.deltaTime?.set(deltaTime);
+    fixed.quality?.set(this.quality);
     // WebGL reads a plain array as it is: nothing to copy.
-    gl.uniformMatrix4fv(
-      binding.uniformLocations[FX_TRANSFORM_FEEDBACK_MODEL_MATRIX_UNIFORM],
-      false,
-      emitter.worldMatrix as number[],
-    );
-    gl.uniformMatrix4fv(
-      binding.uniformLocations[FX_TRANSFORM_FEEDBACK_SIMULATION_MATRIX_UNIFORM],
-      false,
-      emitter.simulationMatrix as number[],
-    );
-    gl.uniformMatrix4fv(
-      binding.uniformLocations[FX_TRANSFORM_FEEDBACK_SIMULATION_MOTION_UNIFORM],
-      false,
-      emitter.simulationMotion as number[],
-    );
-    gl.uniform3fv(
-      binding.uniformLocations[FX_TRANSFORM_FEEDBACK_OBJECT_VELOCITY_UNIFORM],
-      emitter.velocity as number[],
-    );
-    gl.uniform3fv(
-      binding.uniformLocations[FX_TRANSFORM_FEEDBACK_OBJECT_ANGULAR_VELOCITY_UNIFORM],
-      emitter.angularVelocity as number[],
-    );
+    fixed.modelMatrix?.set(emitter.worldMatrix as number[]);
+    fixed.simulationMatrix?.set(emitter.simulationMatrix as number[]);
+    fixed.simulationMotion?.set(emitter.simulationMotion as number[]);
+    fixed.objectVelocity?.set(emitter.velocity as number[]);
+    fixed.objectAngularVelocity?.set(emitter.angularVelocity as number[]);
     if (this.compute !== undefined) {
       const frame = this.drawFrame;
       frame.deltaTime = deltaTime;
@@ -463,35 +405,17 @@ export class FXTransformFeedbackSimulationHolder {
       frame.quality = this.quality;
       this.compute(frame, this.bindings);
     }
-    for (const entry of binding.uploads) {
-      entry.upload(gl, entry.location, entry.slot.value);
+    for (const { uniform, slot } of binding.uploads) {
+      uniform.set(slot.value);
     }
-    for (const { location, pose } of binding.poses) {
-      gl.uniform4fv(location, pose.entries.value);
+    for (const { uniform, pose } of binding.poses) {
+      uniform.set(pose.entries.value);
     }
     for (let unit = 0; unit < binding.textures.length; unit += 1) {
       binding.textures[unit].bind(this.renderer, unit);
     }
   }
 }
-
-const FIXED_UNIFORM_NAMES: readonly string[] = [
-  FX_TRANSFORM_FEEDBACK_RAND_SEED_UNIFORM,
-  FX_TRANSFORM_FEEDBACK_SPAWN_RANGE_START_UNIFORM,
-  FX_TRANSFORM_FEEDBACK_SPAWN_RANGE_COUNT_UNIFORM,
-  FX_TRANSFORM_FEEDBACK_SPAWN_ID_BASE_UNIFORM,
-  FX_TRANSFORM_FEEDBACK_BIRTH_AGE_COUNT_UNIFORM,
-  FX_TRANSFORM_FEEDBACK_BIRTH_AGES_UNIFORM,
-  FX_TRANSFORM_FEEDBACK_CAPACITY_UNIFORM,
-  FX_TRANSFORM_FEEDBACK_DELTA_TIME_UNIFORM,
-  FX_TRANSFORM_FEEDBACK_QUALITY_UNIFORM,
-  FX_TRANSFORM_FEEDBACK_MODEL_MATRIX_UNIFORM,
-  FX_TRANSFORM_FEEDBACK_OBJECT_VELOCITY_UNIFORM,
-  FX_TRANSFORM_FEEDBACK_OBJECT_ANGULAR_VELOCITY_UNIFORM,
-  FX_TRANSFORM_FEEDBACK_SIMULATION_MATRIX_UNIFORM,
-  FX_TRANSFORM_FEEDBACK_SIMULATION_MOTION_UNIFORM,
-  FX_TRANSFORM_FEEDBACK_INHERITED_UNIFORM,
-];
 
 /**
  * Throws when the slot `layout` does not fit this GPU: more components than interleaved transform
@@ -531,88 +455,52 @@ function assertFitsTransformFeedback(gl: WebGL2RenderingContext, layout: FXSlotL
   }
 }
 
-/** One binding a pass uploads: where the program reads it, its slot, how its type uploads. */
+/** One binding a pass uploads: its uniform in the program, and its slot. */
 interface FXBindingUpload {
-  readonly location: WebGLUniformLocation;
+  readonly uniform: FXProgramUniform;
   readonly slot: FXValueSlot<FXKernelUniformValue>;
-  readonly upload: FXUniformUpload;
 }
 
-type FXUniformUpload = (
-  gl: WebGL2RenderingContext,
-  location: WebGLUniformLocation,
-  value: FXKernelUniformValue,
-) => void;
+/** The uniforms every kernel may declare, by what a pass sets them to. */
+const FIXED_UNIFORMS = {
+  inherited: FX_TRANSFORM_FEEDBACK_INHERITED_UNIFORM,
+  randSeed: FX_TRANSFORM_FEEDBACK_RAND_SEED_UNIFORM,
+  spawnRangeStart: FX_TRANSFORM_FEEDBACK_SPAWN_RANGE_START_UNIFORM,
+  spawnRangeCount: FX_TRANSFORM_FEEDBACK_SPAWN_RANGE_COUNT_UNIFORM,
+  spawnIdBase: FX_TRANSFORM_FEEDBACK_SPAWN_ID_BASE_UNIFORM,
+  birthAgeCount: FX_TRANSFORM_FEEDBACK_BIRTH_AGE_COUNT_UNIFORM,
+  birthAges: FX_TRANSFORM_FEEDBACK_BIRTH_AGES_UNIFORM,
+  capacity: FX_TRANSFORM_FEEDBACK_CAPACITY_UNIFORM,
+  deltaTime: FX_TRANSFORM_FEEDBACK_DELTA_TIME_UNIFORM,
+  quality: FX_TRANSFORM_FEEDBACK_QUALITY_UNIFORM,
+  modelMatrix: FX_TRANSFORM_FEEDBACK_MODEL_MATRIX_UNIFORM,
+  simulationMatrix: FX_TRANSFORM_FEEDBACK_SIMULATION_MATRIX_UNIFORM,
+  simulationMotion: FX_TRANSFORM_FEEDBACK_SIMULATION_MOTION_UNIFORM,
+  objectVelocity: FX_TRANSFORM_FEEDBACK_OBJECT_VELOCITY_UNIFORM,
+  objectAngularVelocity: FX_TRANSFORM_FEEDBACK_OBJECT_ANGULAR_VELOCITY_UNIFORM,
+} as const;
 
-const UPLOAD_FLOAT: FXUniformUpload = (gl, location, value) => {
-  gl.uniform1f(location, value as number);
-};
-const UPLOAD_VEC2: FXUniformUpload = (gl, location, value) => {
-  gl.uniform2fv(location, value as number[]);
-};
-const UPLOAD_VEC3: FXUniformUpload = (gl, location, value) => {
-  gl.uniform3fv(location, value as number[]);
-};
-const UPLOAD_VEC4: FXUniformUpload = (gl, location, value) => {
-  gl.uniform4fv(location, value as number[]);
-};
-const UPLOAD_MAT2: FXUniformUpload = (gl, location, value) => {
-  gl.uniformMatrix2fv(location, false, value as number[]);
-};
-const UPLOAD_MAT3: FXUniformUpload = (gl, location, value) => {
-  gl.uniformMatrix3fv(location, false, value as number[]);
-};
-const UPLOAD_MAT4: FXUniformUpload = (gl, location, value) => {
-  gl.uniformMatrix4fv(location, false, value as number[]);
+/** Each uniform of {@link FIXED_UNIFORMS}, `undefined` when the program does not use it. */
+type FXFixedUniforms = {
+  readonly [K in keyof typeof FIXED_UNIFORMS]: FXProgramUniform | undefined;
 };
 
-/**
- * The upload of each binding of `bindings` that `program` uses, by the type the program declares
- * it as - a binding it does not use (compiled away) uploads nothing. A float takes a number; a
- * vector or matrix an array (column-major). A sampler is a resource (see `samplerBindings`).
- */
-function bindingUploads(
-  gl: WebGL2RenderingContext,
-  program: WebGLProgram,
-  bindings: Readonly<Record<string, FXValueSlot<FXKernelUniformValue>>>,
-): FXBindingUpload[] {
-  const byType = new Map<number, FXUniformUpload>([
-    [gl.FLOAT, UPLOAD_FLOAT],
-    [gl.FLOAT_VEC2, UPLOAD_VEC2],
-    [gl.FLOAT_VEC3, UPLOAD_VEC3],
-    [gl.FLOAT_VEC4, UPLOAD_VEC4],
-    [gl.FLOAT_MAT2, UPLOAD_MAT2],
-    [gl.FLOAT_MAT3, UPLOAD_MAT3],
-    [gl.FLOAT_MAT4, UPLOAD_MAT4],
-  ]);
-  const types = new Map<string, number>();
-  const count = gl.getProgramParameter(program, gl.ACTIVE_UNIFORMS) as number;
-  for (let index = 0; index < count; index += 1) {
-    const info = gl.getActiveUniform(program, index);
-    if (info !== null) {
-      types.set(info.name, info.type);
-    }
+function fixedUniforms(uniforms: FXProgramUniforms): FXFixedUniforms {
+  const fixed: Partial<Record<keyof typeof FIXED_UNIFORMS, FXProgramUniform>> = {};
+  for (const key of Object.keys(FIXED_UNIFORMS) as (keyof typeof FIXED_UNIFORMS)[]) {
+    fixed[key] = uniforms.get(FIXED_UNIFORMS[key]);
   }
-  const uploads: FXBindingUpload[] = [];
-  for (const name in bindings) {
-    const type = types.get(name);
-    const upload = type === undefined ? undefined : byType.get(type);
-    const location = gl.getUniformLocation(program, name);
-    if (upload !== undefined && location !== null) {
-      uploads.push({ location, slot: bindings[name], upload });
-    }
-  }
-  return uploads;
+  return fixed as FXFixedUniforms;
 }
 
 /** Where a built program reads its inputs. */
 interface FXKernelProgramBinding {
-  readonly uniformLocations: Readonly<Record<string, WebGLUniformLocation | null>>;
+  readonly fixed: FXFixedUniforms;
   /** Each binding the program uses, resolved once: a pass only walks this. */
   readonly uploads: readonly FXBindingUpload[];
   /** The entries uniform of each object surface's pose the program reads. */
   readonly poses: readonly {
-    readonly location: WebGLUniformLocation;
+    readonly uniform: FXProgramUniform;
     readonly pose: FXObjectPose;
   }[];
   /** The textures the program reads, texture unit `i` for entry `i`. */
@@ -635,27 +523,25 @@ function assertFitsTextureUnits(gl: WebGL2RenderingContext, units: number): void
 }
 
 /**
- * Where the built `program` reads its inputs. A binding, resource, pose or scene depth it does not
- * use (compiled away) is left out.
+ * Where the built program of `uniforms` reads its inputs. A binding, resource, pose or scene depth
+ * it does not use (compiled away) is left out.
  */
 function bindProgram(
-  gl: WebGL2RenderingContext,
-  program: WebGLProgram,
+  uniforms: FXProgramUniforms,
   bindings: Readonly<Record<string, FXValueSlot<FXKernelUniformValue>>>,
   poses: FXObjectPoses,
   textures: readonly FXTextureSource[],
 ): FXKernelProgramBinding {
-  const uniformLocations: Record<string, WebGLUniformLocation | null> = {};
-  for (const name of FIXED_UNIFORM_NAMES) {
-    uniformLocations[name] = gl.getUniformLocation(program, name);
-  }
   return {
-    uniformLocations,
-    uploads: bindingUploads(gl, program, bindings),
-    poses: Object.entries(poses.byName).flatMap(([name, pose]) => {
-      const location = gl.getUniformLocation(program, fxObjectInputNames(name).entries);
-      return location === null ? [] : [{ location, pose }];
+    fixed: fixedUniforms(uniforms),
+    uploads: Object.entries(bindings).flatMap(([name, slot]) => {
+      const uniform = uniforms.get(name);
+      return uniform === undefined ? [] : [{ uniform, slot }];
     }),
-    textures: textures.flatMap((texture) => texture.bindingIn(gl, program) ?? []),
+    poses: Object.entries(poses.byName).flatMap(([name, pose]) => {
+      const uniform = uniforms.get(fxObjectInputNames(name).entries);
+      return uniform === undefined ? [] : [{ uniform, pose }];
+    }),
+    textures: textures.flatMap((texture) => texture.bindingIn(uniforms) ?? []),
   };
 }

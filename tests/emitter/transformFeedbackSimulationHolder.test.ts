@@ -16,12 +16,15 @@ import type { FXParticleKernelArtifact } from "../../src/artifact/FXArtifact";
 import {
   FX_TRANSFORM_FEEDBACK_CAPACITY_UNIFORM,
   FX_TRANSFORM_FEEDBACK_DELTA_TIME_UNIFORM,
+  FX_TRANSFORM_FEEDBACK_INVERSE_VIEW_PROJECTION_UNIFORM,
   FX_TRANSFORM_FEEDBACK_QUALITY_UNIFORM,
   FX_TRANSFORM_FEEDBACK_RAND_SEED_UNIFORM,
+  FX_TRANSFORM_FEEDBACK_SCENE_DEPTH_FRAME_UNIFORM,
   FX_TRANSFORM_FEEDBACK_SCENE_DEPTH_UNIFORM,
   FX_TRANSFORM_FEEDBACK_SPAWN_ID_BASE_UNIFORM,
   FX_TRANSFORM_FEEDBACK_SPAWN_RANGE_COUNT_UNIFORM,
   FX_TRANSFORM_FEEDBACK_SPAWN_RANGE_START_UNIFORM,
+  FX_TRANSFORM_FEEDBACK_VIEW_PROJECTION_UNIFORM,
 } from "../../src/behaviorTransformFeedbackLayout";
 import { FXCameraView } from "../../src/emitter/FXCameraView.Internal";
 import { FXObjectPoseRegistry } from "../../src/emitter/FXObjectPose.Internal";
@@ -32,6 +35,7 @@ import { FXTransformFeedbackParticle } from "../../src/instancedParticle/FXTrans
 import { fxSetCameraDepth } from "../../src/render/FXCameraDepth";
 import { flushStateResets } from "../../src/render/FXDeferredStateReset.Internal";
 import { IDENTITY_EMITTER_TRANSFORM, NOTHING_INHERITED } from "../helpers/artifacts";
+import { kernelUniforms, kernelVertexSource } from "../helpers/kernelUniforms";
 import { callsNamed, type MockRenderer, mockRenderer } from "../helpers/mockWebGL";
 import { allViews } from "../helpers/slots";
 
@@ -67,7 +71,7 @@ function meshFor(
 
 function minimalArtifact(): FXParticleKernelArtifact {
   return {
-    vertexSource: "#version 300 es\nvoid main(){}",
+    vertexSource: kernelVertexSource(),
     fragmentSource: "#version 300 es\nvoid main(){}",
     buffers: [{ name: "position", stride: 3 }],
     transformFeedbackVaryings: ["out_position"],
@@ -482,6 +486,78 @@ describe("FXTransformFeedbackSimulationHolder", () => {
     }
   });
 
+  it("sets up each half's vertex inputs once, then only binds its vertex array", () => {
+    const mock = mockRenderer();
+    const { calls } = mock.gl;
+    const holder = new FXTransformFeedbackSimulationHolder(mock.renderer, minimalArtifact(), poses);
+    const mesh = meshFor(mock, holder);
+    const tick = (): void => {
+      holder.tick(
+        mesh,
+        1 / 60,
+        { start: 0, count: 0 },
+        IDENTITY_EMITTER_TRANSFORM,
+        NOTHING_INHERITED,
+      );
+    };
+    const bound = (): unknown[] =>
+      callsNamed(mock.gl, "bindVertexArray").map((call) => call.args[0]);
+    try {
+      calls.length = 0;
+      tick();
+      tick();
+      expect(callsNamed(mock.gl, "vertexAttribPointer")).toHaveLength(2);
+      const [first, second] = bound();
+      expect(first).not.toBe(second);
+
+      calls.length = 0;
+      tick();
+      tick();
+      expect(callsNamed(mock.gl, "vertexAttribPointer")).toHaveLength(0);
+      expect(bound()).toEqual([first, second]);
+    } finally {
+      mesh.destroy(false);
+      holder.destroy();
+    }
+  });
+
+  it("uploads a uniform only when the program holds another value, whichever holder set it", () => {
+    const mock = mockRenderer();
+    const first = new FXTransformFeedbackSimulationHolder(mock.renderer, minimalArtifact(), poses);
+    const second = new FXTransformFeedbackSimulationHolder(mock.renderer, minimalArtifact(), poses);
+    const firstMesh = meshFor(mock, first);
+    const secondMesh = meshFor(mock, second);
+    const tick = (
+      holder: FXTransformFeedbackSimulationHolder,
+      mesh: FXTransformFeedbackParticle,
+      deltaTime: number,
+    ): void => {
+      holder.tick(
+        mesh,
+        deltaTime,
+        { start: 0, count: 0 },
+        IDENTITY_EMITTER_TRANSFORM,
+        NOTHING_INHERITED,
+      );
+    };
+    const deltaTimes = (): unknown[] =>
+      callsNamed(mock.gl, "uniform1f")
+        .filter((call) => call.uniform === FX_TRANSFORM_FEEDBACK_DELTA_TIME_UNIFORM)
+        .map((call) => call.args[1]);
+    try {
+      tick(first, firstMesh, 1 / 60);
+      tick(second, secondMesh, 1 / 60);
+      tick(first, firstMesh, 1 / 30);
+      tick(second, secondMesh, 1 / 30);
+      expect(deltaTimes()).toEqual([1 / 60, 1 / 30]);
+    } finally {
+      firstMesh.destroy(false);
+      secondMesh.destroy(false);
+      first.destroy();
+      second.destroy();
+    }
+  });
+
   it("shares one program with every holder of the same kernel, deleted with the last", () => {
     const mock = mockRenderer();
     const first = new FXTransformFeedbackSimulationHolder(mock.renderer, minimalArtifact(), poses);
@@ -498,7 +574,7 @@ describe("FXTransformFeedbackSimulationHolder", () => {
     const table: FXSurfaceTable = { data: new Float32Array(7 * 4), texels: 7 };
     const sampling = (): FXParticleKernelArtifact => ({
       ...minimalArtifact(),
-      vertexSource: "#version 300 es\nuniform highp sampler2D u_s;\nvoid main(){}",
+      vertexSource: kernelVertexSource("uniform highp sampler2D u_s;\n"),
       meshSurfaces: { u_s: "rock" },
     });
 
@@ -560,8 +636,9 @@ describe("FXTransformFeedbackSimulationHolder", () => {
     const table: FXSurfaceTable = { data: new Float32Array(7 * 4), texels: 7 };
     const sampling = (): FXParticleKernelArtifact => ({
       ...minimalArtifact(),
-      vertexSource:
-        "#version 300 es\nuniform highp sampler2D u_o;\nuniform vec4 u_o_object[12];\nvoid main(){}",
+      vertexSource: kernelVertexSource(
+        "uniform highp sampler2D u_o;\nuniform vec4 u_o_object[12];\n",
+      ),
       objectSurfaces: { u_o: "rock" },
     });
 
@@ -600,6 +677,7 @@ describe("FXTransformFeedbackSimulationHolder", () => {
       ...minimalArtifact(),
       vertexSource: [
         "#version 300 es",
+        kernelUniforms(),
         "uniform highp sampler2D u_k;",
         "uniform highp sampler2D u_k_bones;",
         "uniform highp sampler2D u_k_previousBones;",
@@ -689,8 +767,9 @@ describe("FXTransformFeedbackSimulationHolder", () => {
     };
     const sampling = (): FXParticleKernelArtifact => ({
       ...minimalArtifact(),
-      vertexSource:
-        "#version 300 es\nuniform highp sampler2D u_s;\nuniform highp sampler3D u_v;\nvoid main(){}",
+      vertexSource: kernelVertexSource(
+        "uniform highp sampler2D u_s;\nuniform highp sampler3D u_v;\n",
+      ),
       meshSurfaces: { u_s: "rock" },
       volumes: { u_v: "field" },
     });
@@ -762,7 +841,16 @@ describe("FXTransformFeedbackSimulationHolder", () => {
   describe("scene depth", () => {
     const reading = (): FXParticleKernelArtifact => ({
       ...minimalArtifact(),
-      vertexSource: `#version 300 es\nuniform highp sampler2D u_s;\nuniform highp sampler2D ${FX_TRANSFORM_FEEDBACK_SCENE_DEPTH_UNIFORM};\nvoid main(){}`,
+      vertexSource: kernelVertexSource(
+        [
+          "uniform highp sampler2D u_s;",
+          `uniform highp sampler2D ${FX_TRANSFORM_FEEDBACK_SCENE_DEPTH_UNIFORM};`,
+          `uniform mat4 ${FX_TRANSFORM_FEEDBACK_VIEW_PROJECTION_UNIFORM};`,
+          `uniform mat4 ${FX_TRANSFORM_FEEDBACK_INVERSE_VIEW_PROJECTION_UNIFORM};`,
+          `uniform vec3 ${FX_TRANSFORM_FEEDBACK_SCENE_DEPTH_FRAME_UNIFORM};`,
+          "",
+        ].join("\n"),
+      ),
       meshSurfaces: { u_s: "rock" },
       sceneDepth: true,
     });
@@ -818,10 +906,18 @@ describe("FXTransformFeedbackSimulationHolder", () => {
           [context.TEXTURE_2D, texture],
         ]);
         expect(mock.gl.uniforms.get(FX_TRANSFORM_FEEDBACK_SCENE_DEPTH_UNIFORM)).toBe(1);
-        expect(callsNamed(mock.gl, "uniform3f")[0]?.args.slice(1)).toEqual([1 / 64, 1 / 32, 1]);
-        const matrices = callsNamed(mock.gl, "uniformMatrix4fv").map((call) => call.args[2]);
-        expect(matrices).toContainEqual(view.viewProjection.elements);
-        expect(matrices).toContainEqual(view.inverseViewProjection.elements);
+        const { uniforms } = mock.gl;
+        expect(uniforms.get(FX_TRANSFORM_FEEDBACK_SCENE_DEPTH_FRAME_UNIFORM)).toEqual([
+          1 / 64,
+          1 / 32,
+          1,
+        ]);
+        expect(uniforms.get(FX_TRANSFORM_FEEDBACK_VIEW_PROJECTION_UNIFORM)).toEqual(
+          view.viewProjection.elements,
+        );
+        expect(uniforms.get(FX_TRANSFORM_FEEDBACK_INVERSE_VIEW_PROJECTION_UNIFORM)).toEqual(
+          view.inverseViewProjection.elements,
+        );
       } finally {
         mesh.destroy(false);
         holder.destroy();
@@ -842,20 +938,23 @@ describe("FXTransformFeedbackSimulationHolder", () => {
         view,
       );
       const mesh = meshFor(mock, holder);
-      const flags = (): number[] => {
-        mock.gl.calls.length = 0;
+      const flag = (): unknown => {
         tick(holder, mesh);
-        return callsNamed(mock.gl, "uniform3f").map((call) => call.args[3] as number);
+        return (
+          mock.gl.uniforms.get(FX_TRANSFORM_FEEDBACK_SCENE_DEPTH_FRAME_UNIFORM) as number[]
+        )[2];
       };
       try {
-        expect(flags()).toEqual([0]);
+        expect(flag()).toBe(0);
         view.capture(camera);
-        expect(flags()).toEqual([1]);
+        expect(flag()).toBe(1);
         mock.renderTarget = target;
-        expect(flags()).toEqual([0]);
+        expect(flag()).toBe(0);
         mock.renderTarget = null;
+        view.capture(camera);
+        expect(flag()).toBe(1);
         fxSetCameraDepth(camera, undefined);
-        expect(flags()).toEqual([0]);
+        expect(flag()).toBe(0);
       } finally {
         mesh.destroy(false);
         holder.destroy();

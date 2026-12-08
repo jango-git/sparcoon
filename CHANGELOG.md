@@ -5,6 +5,25 @@ Every notable change to sparcoon, as it affects a game playing effects exported 
 major is 0, a minor release may change what an exported effect is made of, and an effect plays only
 on the minor it was built for - after such an update, re-export every effect.
 
+## 0.27.2 - 2026-12-08
+
+Effects exported for 0.27 play as they are.
+
+### Changed
+
+- A settled emitter, with nothing alive and nothing scheduled, costs almost nothing per frame. It
+  reads no pose, motion or materials, and its meshes stay hidden (`visible` is `false`) until a
+  birth wakes it.
+- Without `compile()`, the shaders of an emitter compile on the first frame it has particles
+  instead of the first frame the effect is in the scene, so an effect waiting for its first burst
+  stalls on that burst. `compile()` builds them ahead as before.
+- A burst that wakes a moving emitter takes its velocity from the pose three rendered the last
+  frame at, which holds while three updates the scene's matrices itself
+  (`scene.matrixWorldAutoUpdate`, the default). The first births of a burst made between
+  `FXWorld.update` and rendering take about twice the emitter's velocity, and those of a burst made
+  after the host refreshed the emitter's matrices since the last frame take none.
+- An emitter simulated on the GPU makes fewer WebGL calls per frame.
+
 ## 0.27.1 - 2026-12-07
 
 Effects exported for 0.27.0 play as they are.

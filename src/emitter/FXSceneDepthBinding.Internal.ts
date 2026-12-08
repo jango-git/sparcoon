@@ -9,6 +9,7 @@ import {
 import { readableCameraDepth } from "../render/FXCameraDepth.Internal.js";
 import { webglTextureOf } from "../render/FXDataTexture.Internal.js";
 import type { FXCameraView } from "./FXCameraView.Internal.js";
+import type { FXProgramUniform, FXProgramUniforms } from "./FXProgramUniforms.Internal.js";
 
 /**
  * @internal The scene depth a kernel program reads, bound each pass: the depth of the camera
@@ -17,42 +18,38 @@ import type { FXCameraView } from "./FXCameraView.Internal.js";
  * none.
  */
 export class FXSceneDepthBinding {
-  private readonly texture: WebGLUniformLocation;
-  private readonly viewProjection: WebGLUniformLocation | null;
-  private readonly inverseViewProjection: WebGLUniformLocation | null;
-  private readonly frame: WebGLUniformLocation | null;
+  // The depth texel size and whether there is a depth, refilled in place.
+  private readonly depthFrame: number[] = [0, 0, 0];
 
   private constructor(
-    gl: WebGL2RenderingContext,
-    program: WebGLProgram,
-    texture: WebGLUniformLocation,
+    private readonly texture: FXProgramUniform,
+    private readonly viewProjection: FXProgramUniform | undefined,
+    private readonly inverseViewProjection: FXProgramUniform | undefined,
+    private readonly frame: FXProgramUniform | undefined,
     private readonly view: FXCameraView,
-  ) {
-    this.texture = texture;
-    this.viewProjection = gl.getUniformLocation(
-      program,
-      FX_TRANSFORM_FEEDBACK_VIEW_PROJECTION_UNIFORM,
-    );
-    this.inverseViewProjection = gl.getUniformLocation(
-      program,
-      FX_TRANSFORM_FEEDBACK_INVERSE_VIEW_PROJECTION_UNIFORM,
-    );
-    this.frame = gl.getUniformLocation(program, FX_TRANSFORM_FEEDBACK_SCENE_DEPTH_FRAME_UNIFORM);
-  }
+  ) {}
 
-  /** The binding for `program`, or `undefined` when it samples no depth (compiled away). */
+  /** The binding for a program of `uniforms`, or `undefined` when it samples no depth (compiled
+   *  away). */
   public static of(
-    gl: WebGL2RenderingContext,
-    program: WebGLProgram,
+    uniforms: FXProgramUniforms,
     view: FXCameraView,
   ): FXSceneDepthBinding | undefined {
-    const texture = gl.getUniformLocation(program, FX_TRANSFORM_FEEDBACK_SCENE_DEPTH_UNIFORM);
-    return texture === null ? undefined : new FXSceneDepthBinding(gl, program, texture, view);
+    const texture = uniforms.get(FX_TRANSFORM_FEEDBACK_SCENE_DEPTH_UNIFORM);
+    return texture === undefined
+      ? undefined
+      : new FXSceneDepthBinding(
+          texture,
+          uniforms.get(FX_TRANSFORM_FEEDBACK_VIEW_PROJECTION_UNIFORM),
+          uniforms.get(FX_TRANSFORM_FEEDBACK_INVERSE_VIEW_PROJECTION_UNIFORM),
+          uniforms.get(FX_TRANSFORM_FEEDBACK_SCENE_DEPTH_FRAME_UNIFORM),
+          view,
+        );
   }
 
   /** Sets the depth uniforms for a pass of the program in use, the texture on `unit`. */
   public bind(renderer: WebGLRenderer, unit: number): void {
-    const gl = renderer.getContext() as WebGL2RenderingContext;
+    const gl = renderer.getContext();
     const camera = this.view.camera;
     const depth = camera === undefined ? undefined : readableCameraDepth(renderer, camera);
     const texture = depth === undefined ? undefined : webglTextureOf(renderer, depth);
@@ -60,18 +57,19 @@ export class FXSceneDepthBinding {
     // unit gets three's empty texture, and the frame's flag tells the program there is none.
     renderer.state.activeTexture(gl.TEXTURE0 + unit);
     renderer.state.bindTexture(gl.TEXTURE_2D, texture ?? null);
-    gl.uniform1i(this.texture, unit);
+    this.texture.set(unit);
+    const frame = this.depthFrame;
     if (depth === undefined || texture === undefined) {
-      gl.uniform3f(this.frame, 0, 0, 0);
+      frame.fill(0);
+      this.frame?.set(frame);
       return;
     }
     const { width, height } = depth.image as { width: number; height: number };
-    gl.uniform3f(this.frame, 1 / width, 1 / height, 1);
-    gl.uniformMatrix4fv(this.viewProjection, false, this.view.viewProjection.elements);
-    gl.uniformMatrix4fv(
-      this.inverseViewProjection,
-      false,
-      this.view.inverseViewProjection.elements,
-    );
+    frame[0] = 1 / width;
+    frame[1] = 1 / height;
+    frame[2] = 1;
+    this.frame?.set(frame);
+    this.viewProjection?.set(this.view.viewProjection.elements);
+    this.inverseViewProjection?.set(this.view.inverseViewProjection.elements);
   }
 }

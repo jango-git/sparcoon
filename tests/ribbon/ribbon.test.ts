@@ -10,6 +10,7 @@ import type { FXRibbonOptions } from "../../src/ribbon/FXRibbon";
 import { behaviorArtifact, renderForBothTargets, unlitArtifact } from "../helpers/artifacts";
 import { effectSpec, emitterSpec, TestEffect } from "../helpers/effectSpecs";
 import { particlesOf, ribbonOf, tickEmitter } from "../helpers/internals";
+import { kernelVertexSource } from "../helpers/kernelUniforms";
 import { callsNamed, mockRenderer } from "../helpers/mockWebGL";
 import { behaviorSlot } from "../helpers/slots";
 
@@ -60,7 +61,7 @@ function segments(emitter: FXEmitter): number {
 }
 
 const KERNEL: FXParticleKernelArtifact = {
-  vertexSource: "",
+  vertexSource: kernelVertexSource(),
   fragmentSource: "",
   buffers: [
     { name: FX_CORE_POSITION, stride: 3 },

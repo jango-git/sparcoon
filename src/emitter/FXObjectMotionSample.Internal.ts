@@ -24,6 +24,18 @@ export function sampleObjectMotion(
   deltaTime: number,
 ): FXObjectMotion {
   object.updateWorldMatrix(true, false);
+  return sampleMotionAsPosed(tracker, object, deltaTime);
+}
+
+/**
+ * @internal {@link sampleObjectMotion} from `object`'s world matrix as it stands, not brought up to
+ * date first.
+ */
+export function sampleMotionAsPosed(
+  tracker: FXObjectMotionTracker,
+  object: Object3D,
+  deltaTime: number,
+): FXObjectMotion {
   object.matrixWorld.decompose(position, quaternion, scale);
   position.toArray(pose.position);
   quaternion.toArray(pose.quaternion);

@@ -161,8 +161,6 @@ export interface FXParticleMeshParts {
   readonly layout: FXParticleLayout;
   readonly material: Material;
   readonly baseGeometry: BufferGeometry;
-  /** Whether the mesh draws: false without a draw. */
-  readonly visible: boolean;
 }
 
 /** The layout of a mesh that draws nothing: no view bound, nothing read. */
@@ -174,8 +172,8 @@ const NO_PARTICLE_LAYOUT: FXParticleLayout = {
 
 /**
  * The parts a mesh of `slot` draws `draw` with (see {@link particleLayout}). Without a draw the
- * mesh still holds the particles, for the simulation and anything recording them, but is hidden:
- * three neither draws nor compiles a hidden object, so its stand-in material is never built.
+ * mesh still holds the particles, for the simulation and anything recording them, with a stand-in
+ * material: its emitter keeps it hidden.
  * @throws As {@link particleLayout}.
  */
 export function particleMeshParts(
@@ -188,7 +186,6 @@ export function particleMeshParts(
       layout: NO_PARTICLE_LAYOUT,
       material: new MeshBasicMaterial(),
       baseGeometry: new BufferGeometry(),
-      visible: false,
     };
   }
   const layout = particleLayout(slot, draw.material.artifact, textures);
@@ -196,7 +193,6 @@ export function particleMeshParts(
     layout,
     material: draw.material.buildThreeMaterial(layout),
     baseGeometry: draw.geometry.geometry,
-    visible: true,
   };
 }
 

@@ -11,6 +11,7 @@ import type { FXCameraView } from "./FXCameraView.Internal.js";
 import { type FXContextLease, FXContextLeases } from "./FXContextLeases.Internal.js";
 import type { FXKernelResource, FXKernelResources } from "./FXKernelResources.Internal.js";
 import type { FXObjectPose, FXObjectPoses } from "./FXObjectPose.Internal.js";
+import type { FXProgramUniforms } from "./FXProgramUniforms.Internal.js";
 import { FXSceneDepthBinding } from "./FXSceneDepthBinding.Internal.js";
 import { acquireSurfaceTexture } from "./FXSurfaceTexture.Internal.js";
 import { acquireVolumeTexture } from "./FXVolumeTexture.Internal.js";
@@ -25,7 +26,7 @@ export interface FXTextureBinding {
  * program, `undefined` when the program does not read it (compiled away).
  */
 export interface FXTextureSource {
-  bindingIn(gl: WebGL2RenderingContext, program: WebGLProgram): FXTextureBinding | undefined;
+  bindingIn(uniforms: FXProgramUniforms): FXTextureBinding | undefined;
   release(): void;
 }
 
@@ -54,7 +55,7 @@ export function kernelTextureSources(
     throw error;
   }
   if (view !== undefined) {
-    sources.push(unowned((gl, program) => FXSceneDepthBinding.of(gl, program, view)));
+    sources.push(unowned((uniforms) => FXSceneDepthBinding.of(uniforms, view)));
   }
   return sources;
 }
@@ -139,16 +140,17 @@ function samplerSource<R>(
   refresh?: (resource: R) => void,
 ): FXTextureSource {
   return {
-    bindingIn: (gl, program): FXTextureBinding | undefined => {
-      const location = gl.getUniformLocation(program, name);
-      return location === null
+    bindingIn: (uniforms): FXTextureBinding | undefined => {
+      const sampler = uniforms.get(name);
+      return sampler === undefined
         ? undefined
         : {
             bind: (renderer, unit): void => {
+              const gl = renderer.getContext();
               renderer.state.activeTexture(gl.TEXTURE0 + unit);
               renderer.state.bindTexture(target, textureOf(lease.resource));
               refresh?.(lease.resource);
-              gl.uniform1i(location, unit);
+              sampler.set(unit);
             },
           };
     },

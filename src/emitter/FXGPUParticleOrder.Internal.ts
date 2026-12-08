@@ -23,6 +23,7 @@ import {
 } from "../render/FXParticleTextures.Internal.js";
 import { type FXContextLease, FXContextLeases } from "./FXContextLeases.Internal.js";
 import { FXLinkedProgram, FXProgramBinding } from "./FXLinkedProgram.Internal.js";
+import type { FXProgramUniform } from "./FXProgramUniforms.Internal.js";
 import type { FXSortEye } from "./FXSimulationFrame.Internal.js";
 
 const ERROR_PREFIX = "FXGPUParticleOrder";
@@ -121,8 +122,11 @@ export class FXGPUParticleOrder {
 
   private readonly gl: WebGL2RenderingContext;
   private readonly programLease: FXContextLease<FXLinkedProgram>;
-  /** Where the program reads its uniforms, found on the first sort; without it the order stays. */
-  private readonly locations: FXProgramBinding<Record<FXRankUniform, WebGLUniformLocation | null>>;
+  /** The uniforms of the program, found on the first sort; without them the order stays. */
+  private readonly uniforms: FXProgramBinding<Record<FXRankUniform, FXProgramUniform | undefined>>;
+  // The camera and the order texture's size the rank draw reads, refilled in place.
+  private readonly camera: number[] = [0, 0, 0];
+  private readonly orderExtent: number[] = [0, 0];
   // Bound for the rank draw, which reads no attribute, instead of a VAO three manages.
   private readonly vao: WebGLVertexArrayObject;
   private readonly slotsTexture: WebGLTexture;
@@ -169,12 +173,13 @@ export class FXGPUParticleOrder {
       () =>
         new FXLinkedProgram(gl, rankVertexSource(measured), RANK_FRAGMENT_SOURCE, [], ERROR_PREFIX),
     );
-    this.locations = new FXProgramBinding(
+    this.uniforms = new FXProgramBinding(
       this.programLease.resource,
-      (program) =>
-        Object.fromEntries(
-          RANK_UNIFORMS.map((name) => [name, gl.getUniformLocation(program, name)]),
-        ) as Record<FXRankUniform, WebGLUniformLocation | null>,
+      (uniforms) =>
+        Object.fromEntries(RANK_UNIFORMS.map((name) => [name, uniforms.get(name)])) as Record<
+          FXRankUniform,
+          FXProgramUniform | undefined
+        >,
     );
     this.textures = {
       slots: { value: threeTextureOf(renderer, this.slotsTexture) },
@@ -240,8 +245,8 @@ export class FXGPUParticleOrder {
 
   private rank({ position: camera, metric }: FXSortEye): void {
     const gl = this.gl;
-    const locations = this.locations.get();
-    if (locations === null) {
+    const uniforms = this.uniforms.get();
+    if (uniforms === null) {
       return;
     }
     this.renderer.state.useProgram(this.programLease.resource.program);
@@ -256,16 +261,19 @@ export class FXGPUParticleOrder {
     gl.colorMask(true, true, true, true);
     gl.activeTexture(gl.TEXTURE0);
     gl.bindTexture(gl.TEXTURE_2D, this.slotsTexture);
-    gl.uniform1i(locations[FX_PARTICLE_SLOTS_UNIFORM], 0);
-    gl.uniform1i(locations.u_capacity, this.capacity);
-    gl.uniform1i(locations.u_stride, this.stride);
-    gl.uniform1i(locations.u_position, this.core.position);
-    gl.uniform1i(locations.u_lifecycle, this.core.lifecycle);
-    gl.uniform3f(locations.u_camera, camera.x, camera.y, camera.z);
+    uniforms[FX_PARTICLE_SLOTS_UNIFORM]?.set(0);
+    uniforms.u_capacity?.set(this.capacity);
+    uniforms.u_stride?.set(this.stride);
+    uniforms.u_position?.set(this.core.position);
+    uniforms.u_lifecycle?.set(this.core.lifecycle);
+    camera.toArray(this.camera);
+    uniforms.u_camera?.set(this.camera);
     if (metric !== undefined) {
-      gl.uniformMatrix3fv(locations.u_metric, false, metric as number[]);
+      uniforms.u_metric?.set(metric as number[]);
     }
-    gl.uniform2i(locations.u_orderSize, this.orderSize.width, this.orderSize.height);
+    this.orderExtent[0] = this.orderSize.width;
+    this.orderExtent[1] = this.orderSize.height;
+    uniforms.u_orderSize?.set(this.orderExtent);
     gl.drawArrays(gl.POINTS, 0, this.capacity);
     gl.bindFramebuffer(gl.FRAMEBUFFER, null);
     deferStateReset(this.renderer);

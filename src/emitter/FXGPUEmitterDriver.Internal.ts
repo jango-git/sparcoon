@@ -93,7 +93,6 @@ export class FXGPUEmitterDriver implements FXEmitterDriver {
         parts.material,
         parts.baseGeometry,
       );
-      this.mesh.visible = parts.visible;
     } catch (error) {
       order?.destroy();
       simulation.destroy();
@@ -247,7 +246,6 @@ export class FXGPUEmitterDriver implements FXEmitterDriver {
       parts.baseGeometry,
       attributeViews(parts.layout),
     );
-    this.mesh.visible = parts.visible;
     this.currentLayout = parts.layout;
   }
 

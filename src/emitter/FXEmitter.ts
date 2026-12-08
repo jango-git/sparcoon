@@ -1,4 +1,4 @@
-import type { Camera, Material, Mesh, WebGLRenderer } from "three";
+import type { Camera, Mesh, WebGLRenderer } from "three";
 import { Matrix4, Object3D, Vector3 } from "three";
 
 import type {
@@ -18,7 +18,7 @@ import {
   assertValidPositiveInteger,
   assertValidPositiveNumber,
 } from "../miscellaneous/asserts.js";
-import { FX_IDENTITY_MATRIX, FX_ZERO_VECTOR } from "../miscellaneous/math.js";
+import { FX_ZERO_VECTOR } from "../miscellaneous/math.js";
 import {
   assertQualityLevel,
   fxGetQuality,
@@ -69,14 +69,13 @@ import {
   moveToSpawnPose,
 } from "./FXEmitter.Internal.js";
 import type { FXEmitterDriver, FXParticleDraw } from "./FXEmitterDriver.Internal.js";
+import { FXEmitterPose } from "./FXEmitterPose.Internal.js";
 import type { FXAppAssets, FXFromArtifactsOptions } from "./FXFromArtifactsOptions.js";
 import { FXGPUEmitterDriver } from "./FXGPUEmitterDriver.Internal.js";
 import { assertValidInherited, inheritDefaultsOf } from "./FXInheritance.js";
 import { FXJSEmitterDriver } from "./FXJSEmitterDriver.Internal.js";
 import { type FXKernelResources, kernelResourcesOf } from "./FXKernelResources.Internal.js";
 import type { FXLinkedProgram } from "./FXLinkedProgram.Internal.js";
-import { FXObjectMotionTracker } from "./FXObjectMotion.Internal.js";
-import { sampleObjectMotion } from "./FXObjectMotionSample.Internal.js";
 import { FXParticleEventChannel } from "./FXParticleEventChannel.Internal.js";
 import {
   FXSimulationFrame,
@@ -177,23 +176,11 @@ export class FXEmitter extends Object3D {
   private shown = true;
   private readonly sortingCameraWorldPosition = new Vector3();
 
-  // The emitter's `matrixWorld` as a column-major mat4, plus its world-space velocity/angular
-  // velocity, handed to the behavior kernel each spawn/update. Mutated in place - never
-  // reallocated per frame.
-  private readonly emitterTransform: {
-    worldMatrix: number[];
-    velocity: number[];
-    angularVelocity: number[];
-  } = {
-    worldMatrix: [...FX_IDENTITY_MATRIX],
-    velocity: [0, 0, 0],
-    angularVelocity: [0, 0, 0],
-  };
+  /** Where the emitter is and how it moves, as its kernels take it. */
+  private readonly pose: FXEmitterPose;
   /** The space its particles are simulated in, as of the latest tick: what every pose handed to
    *  the driver, the materials' motion, the events and the sort camera are converted by. */
   private readonly simulation: FXSimulationFrame;
-
-  private readonly motionTracker = new FXObjectMotionTracker();
 
   // What each tick hands its strips, filled in place: a birth from this emitter's pose is always
   // from its transform, with what a play's births inherit.
@@ -221,6 +208,7 @@ export class FXEmitter extends Object3D {
     this.cameraView = cameraView;
     this.defaultInherited = defaultInherited;
     this.simulation = new FXSimulationFrame(simulationSpace);
+    this.pose = new FXEmitterPose(driver.mesh, world);
     this.stripBirth = {
       transform: this.simulation.tickPose,
       inherited: defaultInherited,
@@ -475,6 +463,7 @@ export class FXEmitter extends Object3D {
       emitter.destroy();
       throw error;
     }
+    emitter.updateVisibility();
     return emitter;
   }
 
@@ -491,18 +480,20 @@ export class FXEmitter extends Object3D {
    * shared clock once and passes it in as `elapsedTime`.
    */
   public onWorldTick(deltaTime: number, elapsedTime: number): void {
-    this.onRendering(deltaTime);
-    // The pose the tick sampled (see worldTransform): the particles' mesh's, and each strip's own.
+    if (!this.onRendering(deltaTime)) {
+      return;
+    }
+    // The pose the tick read: the particles' mesh's, and each strip's own.
     if (this.particleDraw !== undefined) {
       this.advanceMaterial(
         this.particleDraw.material,
         deltaTime,
         elapsedTime,
-        this.emitterTransform.worldMatrix,
+        this.pose.latest.worldMatrix,
       );
     }
     for (const strip of this.strips.all) {
-      // Its parents' matrices are this tick's already (the tick sampled the emitter's motion).
+      // Its parents' matrices are this tick's already (the tick read the emitter's pose).
       strip.mesh.updateWorldMatrix(false, false);
       this.advanceMaterial(
         strip.artifactMaterial,
@@ -574,7 +565,7 @@ export class FXEmitter extends Object3D {
     if (delay <= 0) {
       this.dueBirths.push({
         count: born,
-        matrix: origin === undefined ? [...this.worldTransform().worldMatrix] : undefined,
+        matrix: origin === undefined ? [...this.pose.now().worldMatrix] : undefined,
         origin,
       });
     } else {
@@ -769,7 +760,7 @@ export class FXEmitter extends Object3D {
     this.settle();
     // A restarted effect should not report a teleport spike from wherever the emitter was last
     // posed - drop the velocity/angular-velocity baseline along with the particles.
-    this.motionTracker.reset();
+    this.pose.forgetMotion();
   }
 
   /**
@@ -786,7 +777,7 @@ export class FXEmitter extends Object3D {
     }
     removeWhere(this.pendingBursts, (pending) => pending.origin === undefined);
     removeWhere(this.activePlays, (play) => play.origin === undefined);
-    this.motionTracker.reset();
+    this.pose.forgetMotion();
   }
 
   /**
@@ -879,6 +870,7 @@ export class FXEmitter extends Object3D {
     }
     releaseParticleDraw(this.particleDraw);
     this.particleDraw = draw;
+    this.updateVisibility();
 
     const previousDepthMaterial = this.mesh.customDepthMaterial;
     this.mesh.castShadow = false;
@@ -916,6 +908,7 @@ export class FXEmitter extends Object3D {
         this.carryParameters(strip.artifactMaterial, options.render);
       }
     });
+    this.updateVisibility();
   }
 
   // The shadow flags `options` ask for, on a mesh that has none yet. Only drawn particles cast or
@@ -974,44 +967,22 @@ export class FXEmitter extends Object3D {
     }
   }
 
-  // The emitter's world matrix as the reused snapshot the kernel reads: the mesh's `matrixWorld`,
-  // the pose a graph places its particles by. `Matrix4.elements` is already column-major.
-  private worldTransform(): FXWorldPose {
-    this.mesh.updateWorldMatrix(true, false);
-    return this.copyWorldMatrix();
-  }
-
-  // worldTransform without updating `matrixWorld`: for a caller that just did.
-  private copyWorldMatrix(): FXWorldPose {
-    const world = this.mesh.matrixWorld.elements;
-    const transform = this.emitterTransform;
-    for (let i = 0; i < 16; i += 1) {
-      transform.worldMatrix[i] = world[i];
+  /**
+   * Advances the emitter `deltaTime` seconds. A settled emitter sleeps instead: it reads nothing,
+   * its pose and motion included, until a birth wakes it. Returns whether it was awake.
+   */
+  private tick(deltaTime: number): boolean {
+    if (this.isSettled) {
+      this.pose.sleep();
+      return false;
     }
-    return transform;
-  }
-
-  private tick(deltaTime: number): void {
-    // Velocity is computed once per tick, not in worldTransform(): that runs several times per tick
-    // and each call would diff against a baseline the previous call had already advanced.
-    const motion = sampleObjectMotion(this.motionTracker, this.mesh, deltaTime);
-    this.emitterTransform.velocity[0] = motion.velocity[0];
-    this.emitterTransform.velocity[1] = motion.velocity[1];
-    this.emitterTransform.velocity[2] = motion.velocity[2];
-    this.emitterTransform.angularVelocity[0] = motion.angularVelocity[0];
-    this.emitterTransform.angularVelocity[1] = motion.angularVelocity[1];
-    this.emitterTransform.angularVelocity[2] = motion.angularVelocity[2];
-    // Sampling the motion updated `matrixWorld`; a settled emitter's draw stage reads the pose too.
-    const transform = this.copyWorldMatrix();
+    const transform = this.pose.tick(deltaTime);
     const simulated = this.simulation.beginTick(transform);
     this.applyQuality(fxGetQuality());
 
     if (!this.shown) {
       this.runOutHiddenSchedule(deltaTime);
-      return;
-    }
-    if (this.isSettled) {
-      return;
+      return true;
     }
 
     // Paused (dt == 0): skip the simulation step entirely - no JS age/kernel update, no GPU
@@ -1024,7 +995,7 @@ export class FXEmitter extends Object3D {
       }
       this.dueBirths.length = 0;
       this.recordStrips(0);
-      return;
+      return true;
     }
 
     this.sinceLastBirth += deltaTime;
@@ -1057,7 +1028,7 @@ export class FXEmitter extends Object3D {
 
     // The distance the emitter's world position travels per second this tick, for plays over
     // distance: the motion sampled above, so a reset or a loop's jump counts as no travel.
-    const velocity = this.emitterTransform.velocity;
+    const velocity = transform.velocity;
     const speed = Math.hypot(velocity[0], velocity[1], velocity[2]);
 
     // The births of plays that emitted through the tick before as well, at this tick's pose: born
@@ -1117,6 +1088,7 @@ export class FXEmitter extends Object3D {
     if (this.diedOut(deltaTime)) {
       this.settle();
     }
+    return true;
   }
 
   /**
@@ -1199,7 +1171,7 @@ export class FXEmitter extends Object3D {
   // origin's velocity and no spin - and what it inherits.
   private birthOrigin(origin: FXSpawnOrigin): FXBirthOrigin {
     const worldMatrix = moveToSpawnPose(
-      originMatrix.fromArray(this.worldTransform().worldMatrix),
+      originMatrix.fromArray(this.pose.now().worldMatrix),
       origin,
     ).toArray();
     const velocity = origin.velocity ?? FX_ZERO_VECTOR;
@@ -1269,29 +1241,32 @@ export class FXEmitter extends Object3D {
   }
 
   /**
-   * Leaves the particles, trail and ribbon out of the frame while the emitter is settled, so three
-   * sends no draw call for them, the shadow pass included. Their materials are hidden, not their
-   * meshes: three compiles a hidden material ahead as well (see `FXEffect.compile`), and a mesh
-   * without a draw stays hidden (see `particleMeshParts`).
+   * Leaves the particles, trail and ribbon out of the frame while the emitter is settled, and the
+   * particles while it draws none (see `particleMeshParts`): three neither visits nor draws a hidden
+   * mesh, the shadow pass included. Three compiles the materials of hidden meshes as well, so
+   * `FXEffect.compile` still builds their programs ahead.
    */
-  private drawOnlyWhileUnsettled(): void {
+  private updateVisibility(): void {
     const drawn = !this.settled;
-    (this.mesh.material as Material).visible = drawn;
+    this.mesh.visible = drawn && this.particleDraw !== undefined;
     for (const strip of this.strips.all) {
-      (strip.mesh.material as Material).visible = drawn;
+      strip.mesh.visible = drawn;
     }
   }
 
-  private readonly onRendering = (deltaTime: number): void => {
-    this.tick(deltaTime);
+  /** One frame of the emitter: its {@link tick}, then {@link afterTick}. Returns whether it was
+   *  awake. */
+  private readonly onRendering = (deltaTime: number): boolean => {
+    const awake = this.tick(deltaTime);
     this.afterTick();
+    return awake;
   };
 
   // After a tick, with the camera where the frame about to render sees it from: the depth the
   // next tick reads is that frame's, so its view is captured now. A sorted emitter then readies its
   // particles for the draw, sorting on the frames its fraction picks.
   private afterTick(): void {
-    this.drawOnlyWhileUnsettled();
+    this.updateVisibility();
     if (this.cameraView !== undefined && this.camera !== undefined) {
       this.cameraView.capture(this.camera);
     }

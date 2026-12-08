@@ -198,7 +198,8 @@ describe("FXEffect transport", () => {
   });
 
   it("reads no velocity from the pose jumping back at the seam", () => {
-    // Moves 0 -> 10 along X over the lap, then jumps back to 0 on the wrap.
+    // Moves 0 -> 10 along X over the lap, then jumps back to 0 on the wrap. Its play keeps it
+    // awake: a settled emitter reads no motion.
     const world = newWorld();
     const effect = makeEffect(
       world,
@@ -206,6 +207,7 @@ describe("FXEffect transport", () => {
         duration: 1,
         emitters: [
           emitterSpec("e", {
+            events: [{ kind: "play", time: 0, rate: 100, duration: 0 }],
             transformTracks: [
               {
                 channel: "position",

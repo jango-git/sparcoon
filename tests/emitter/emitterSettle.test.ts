@@ -1,4 +1,3 @@
-import type { Material } from "three";
 import { afterEach, describe, expect, it } from "vitest";
 
 import type { FXParticleKernelArtifact } from "../../src/artifact/FXArtifact";
@@ -190,19 +189,19 @@ describe('FXEffect "drained"', () => {
 });
 
 describe("a settled emitter in the frame", () => {
-  /** Whether three draws `target`'s particles: their material is visible. */
-  const drawn = (target: FXEmitter): boolean => (particlesOf(target).material as Material).visible;
+  /** Whether three draws `target`'s particles: their mesh is visible. */
+  const drawn = (target: FXEmitter): boolean => particlesOf(target).visible;
 
   it("sends no draw call while settled, and draws again from its next birth", () => {
     const target = emitter(0.5, { maxLifetime: 0.5, ribbon: { render: unlitArtifact() } });
     const ribbon = ribbonOf(target);
     renderFrame(target, 0.25);
     expect(drawn(target)).toBe(false);
-    expect((ribbon.mesh.material as Material).visible).toBe(false);
+    expect(ribbon.mesh.visible).toBe(false);
     target.burst(2);
     renderFrame(target, 0.25);
     expect(drawn(target)).toBe(true);
-    expect((ribbon.mesh.material as Material).visible).toBe(true);
+    expect(ribbon.mesh.visible).toBe(true);
     for (let i = 0; i < 6; i++) {
       renderFrame(target, 0.25);
     }

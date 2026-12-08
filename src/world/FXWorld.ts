@@ -39,6 +39,15 @@ export class FXWorld {
   private readonly effects: FXEffect[] = [];
   private elapsedTime = 0;
   private disposed = false;
+  private handingOut = false;
+
+  /**
+   * @internal Whether this world is handing out the particle births and deaths of its update's
+   * tick: every object has ticked, so a pose read now is this frame's.
+   */
+  public get handingOutEvents(): boolean {
+    return this.handingOut;
+  }
 
   /**
    * The lazily created default world - the one an effect joins when its options carry no `world`.
@@ -85,8 +94,13 @@ export class FXWorld {
     }
     // Iterated live: an event listener may dispose an object (or the whole world). One skipped
     // that way hands its events out next frame - nothing is lost.
-    for (const object of this.objects) {
-      object.afterWorldTick?.();
+    this.handingOut = true;
+    try {
+      for (const object of this.objects) {
+        object.afterWorldTick?.();
+      }
+    } finally {
+      this.handingOut = false;
     }
   }
 

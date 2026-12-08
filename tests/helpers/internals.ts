@@ -25,9 +25,9 @@ interface EmitterInternals {
       readonly ribbon?: RibbonInternals;
     };
   };
-  readonly emitterTransform: { readonly velocity: readonly number[] };
+  readonly pose: { readonly latest: { readonly velocity: readonly number[] } };
   tick(deltaTime: number): void;
-  onRendering(deltaTime: number): void;
+  onRendering(deltaTime: number): boolean;
 }
 
 function internalsOf(emitter: FXEmitter): EmitterInternals {
@@ -86,7 +86,7 @@ export function isGPUDriven(emitter: FXEmitter): boolean {
 
 /** The world-space velocity `emitter` measured on its last tick. */
 export function emitterVelocityOf(emitter: FXEmitter): readonly number[] {
-  return internalsOf(emitter).emitterTransform.velocity;
+  return internalsOf(emitter).pose.latest.velocity;
 }
 
 /** What the tests read of an emitter's trail and its history. */

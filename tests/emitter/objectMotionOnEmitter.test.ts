@@ -3,8 +3,9 @@ import { describe, expect, it } from "vitest";
 import type { FXBehaviorArtifact, FXEmitterTransform } from "../../src/artifact/FXArtifact";
 import { FX_CORE_LIFECYCLE, FX_CORE_POSITION, FX_LIFETIME } from "../../src/coreLayout";
 import { FXEmitter } from "../../src/emitter/FXEmitter";
+import { FXWorld } from "../../src/world/FXWorld";
 import { unlitArtifact } from "../helpers/artifacts";
-import { landBirths, tickEmitter } from "../helpers/internals";
+import { landBirths, particlesOf, tickEmitter } from "../helpers/internals";
 import { fieldBehavior } from "../helpers/slots";
 
 interface Captured {
@@ -91,10 +92,8 @@ describe("FXEmitter exposes world-space velocity/angular velocity to the behavio
   });
 
   it("gives every spawn/update call within one tick the same value, even across multiple bursts", () => {
-    // Guards the multi-invocation pitfall: worldTransform() (and thus the
-    // emitter argument) is fetched once per pending burst plus once for the update phase -
-    // computing velocity/angular velocity per-call instead of once per tick would corrupt it
-    // the moment more than one of those fires in the same tick.
+    // The pose is read once per pending burst plus once for the update phase, while the motion is
+    // measured once per tick.
     const spawnCaptures: Captured[] = [];
     const updateCaptures: Captured[] = [];
     const emitter = FXEmitter.fromArtifacts(capturingBehavior(spawnCaptures, updateCaptures), {
@@ -147,6 +146,86 @@ describe("FXEmitter exposes world-space velocity/angular velocity to the behavio
       expect(lastOf(spawnCaptures)).toEqual({ velocity: [0, 0, 0], angularVelocity: [0, 0, 0] });
     } finally {
       emitter.destroy();
+    }
+  });
+});
+
+describe("an emitter woken from its sleep", () => {
+  /** A captured emitter in a world of its own; three refreshes its pose when it renders a frame. */
+  function asleep(spawnCaptures: Captured[]): { emitter: FXEmitter; world: FXWorld } {
+    const world = new FXWorld();
+    const emitter = FXEmitter.fromArtifacts(
+      capturingBehavior(spawnCaptures, []),
+      { particles: unlitArtifact() },
+      world,
+    );
+    world.update(0.5);
+    emitter.updateMatrixWorld();
+    return { emitter, world };
+  }
+
+  it("leaves its pose unread while it sleeps", () => {
+    const { emitter, world } = asleep([]);
+    try {
+      emitter.position.set(2, 0, 0);
+      world.update(0.5);
+      expect(particlesOf(emitter).matrixWorld.elements[12]).toBe(0);
+    } finally {
+      world.dispose();
+    }
+  });
+
+  it("births with the velocity it moved at since the rendered frame", () => {
+    const spawnCaptures: Captured[] = [];
+    const { emitter, world } = asleep(spawnCaptures);
+    try {
+      emitter.position.set(2, 0, 0);
+      emitter.burst(1);
+      world.update(0.5);
+      expect(lastOf(spawnCaptures)?.velocity[0]).toBeCloseTo(4, 6);
+    } finally {
+      world.dispose();
+    }
+  });
+
+  it("measures from the pose of the update a particle event woke it in", () => {
+    const spawnCaptures: Captured[] = [];
+    const { emitter, world } = asleep(spawnCaptures);
+    let armed = false;
+    world.registerObject({
+      onWorldTick: () => undefined,
+      afterWorldTick: () => {
+        if (armed) {
+          armed = false;
+          emitter.burst(1);
+        }
+      },
+      destroy: () => undefined,
+    });
+    try {
+      emitter.position.set(2, 0, 0);
+      armed = true;
+      world.update(0.5);
+      emitter.updateMatrixWorld();
+      emitter.position.set(3, 0, 0);
+      world.update(0.5);
+      expect(lastOf(spawnCaptures)?.velocity[0]).toBeCloseTo(2, 6);
+    } finally {
+      world.dispose();
+    }
+  });
+
+  it("births with no velocity after reset(), wherever it is put", () => {
+    const spawnCaptures: Captured[] = [];
+    const { emitter, world } = asleep(spawnCaptures);
+    try {
+      emitter.reset();
+      emitter.position.set(-50, 0, 0);
+      emitter.burst(1);
+      world.update(0.5);
+      expect(lastOf(spawnCaptures)).toEqual({ velocity: [0, 0, 0], angularVelocity: [0, 0, 0] });
+    } finally {
+      world.dispose();
     }
   });
 });

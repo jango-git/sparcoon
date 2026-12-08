@@ -206,8 +206,8 @@ shot.spawnAt({
 
 ### Compiling ahead
 
-Shaders compile on the first frame the effect is visible in, and that frame can stall. `compile()`
-does it ahead of time, for example behind a loading screen:
+Shaders compile on the first frame they draw in, for an emitter the first frame it has particles,
+and that frame can stall. `compile()` does it ahead of time, for example behind a loading screen:
 
 ```ts
 const effect = new MyEffect(assets, { renderer, camera });

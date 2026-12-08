@@ -14,11 +14,13 @@ import type {
 } from "../../src/artifact/FXArtifact";
 import {
   FX_TRANSFORM_FEEDBACK_BIRTH_AGE_COUNT_UNIFORM,
+  FX_TRANSFORM_FEEDBACK_BIRTH_AGES_UNIFORM,
   FX_TRANSFORM_FEEDBACK_MODEL_MATRIX_UNIFORM,
   FX_TRANSFORM_FEEDBACK_SCENE_DEPTH_UNIFORM,
   FX_TRANSFORM_FEEDBACK_SPAWN_ID_BASE_UNIFORM,
   FX_TRANSFORM_FEEDBACK_SPAWN_RANGE_COUNT_UNIFORM,
   FX_TRANSFORM_FEEDBACK_SPAWN_RANGE_START_UNIFORM,
+  FX_TRANSFORM_FEEDBACK_VIEW_PROJECTION_UNIFORM,
 } from "../../src/behaviorTransformFeedbackLayout";
 import { FXCameraView } from "../../src/emitter/FXCameraView.Internal";
 import { FXEmitter } from "../../src/emitter/FXEmitter";
@@ -28,6 +30,7 @@ import { FXWorld } from "../../src/world/FXWorld";
 import { behaviorArtifact, unlitArtifact } from "../helpers/artifacts";
 import { effectSpec, emitterSpec, TestEffect } from "../helpers/effectSpecs";
 import { gpuParticlesOf, isGPUDriven } from "../helpers/internals";
+import { kernelVertexSource } from "../helpers/kernelUniforms";
 import {
   callsNamed,
   type MockGL,
@@ -60,7 +63,7 @@ function kernel(
     return `uniform ${type} ${name};\n`;
   });
   return {
-    vertexSource: `#version 300 es\n${declarations.join("")}void main(){}`,
+    vertexSource: kernelVertexSource(declarations.join("")),
     fragmentSource: "#version 300 es\nvoid main(){}",
     buffers,
     transformFeedbackVaryings: buffers.map((buffer) => `out_${buffer.name}`),
@@ -393,9 +396,7 @@ describe("FXEmitter GPU spawn passes", () => {
     // The burst, then the play's 2 births, 0.125 s apart.
     expect(gl.uniforms.get(FX_TRANSFORM_FEEDBACK_SPAWN_RANGE_COUNT_UNIFORM)).toBe(3);
     expect(gl.uniforms.get(FX_TRANSFORM_FEEDBACK_BIRTH_AGE_COUNT_UNIFORM)).toBe(2);
-    expect(callsNamed(gl, "uniform2f").map((call) => call.args.slice(1))).toEqual([
-      [0.125, -0.125],
-    ]);
+    expect(gl.uniforms.get(FX_TRANSFORM_FEEDBACK_BIRTH_AGES_UNIFORM)).toEqual([0.125, -0.125]);
   });
 
   it("draws a birth of its own pass that wraps past the end of the ring as two segments", () => {
@@ -756,7 +757,13 @@ describe("FXEmitter GPU driver scene depth", () => {
     const base = kernel();
     return {
       ...base,
-      vertexSource: `#version 300 es\nuniform highp sampler2D ${FX_TRANSFORM_FEEDBACK_SCENE_DEPTH_UNIFORM};\nvoid main(){}`,
+      vertexSource: kernelVertexSource(
+        [
+          `uniform highp sampler2D ${FX_TRANSFORM_FEEDBACK_SCENE_DEPTH_UNIFORM};`,
+          `uniform mat4 ${FX_TRANSFORM_FEEDBACK_VIEW_PROJECTION_UNIFORM};`,
+          "",
+        ].join("\n"),
+      ),
       sceneDepth: true,
     };
   }
@@ -782,18 +789,16 @@ describe("FXEmitter GPU driver scene depth", () => {
     };
     const first = viewAt(1);
     const second = viewAt(2);
-    const passMatrices = (): unknown[] => {
-      mock.gl.calls.length = 0;
+    const passViewProjection = (): unknown => {
       world.update(1 / 60);
-      return callsNamed(mock.gl, "uniformMatrix4fv").map((call) => call.args[2]);
+      return mock.gl.uniforms.get(FX_TRANSFORM_FEEDBACK_VIEW_PROJECTION_UNIFORM);
     };
     emitter.play(10);
     camera.position.set(1, 0, 0);
-    passMatrices();
+    passViewProjection();
     camera.position.set(2, 0, 0);
-    const matrices = passMatrices();
-    expect(matrices).toContainEqual(first.viewProjection.elements);
-    expect(matrices).not.toContainEqual(second.viewProjection.elements);
+    expect(passViewProjection()).toEqual(first.viewProjection.elements);
+    expect(second.viewProjection.elements).not.toEqual(first.viewProjection.elements);
   });
 
   it("needs a camera for a GPU kernel reading the scene depth, not for its JS twin", () => {

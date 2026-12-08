@@ -156,6 +156,7 @@ describe("shadows by quality level", () => {
     const emitter = emitterIn(world, { castShadow: true });
     const mesh = particlesOf(emitter);
     expect(mesh.castShadow).toBe(true);
+    emitter.burst(1);
     fxSetQuality("low");
     tickEmitter(emitter, 0.1);
     expect(mesh.castShadow).toBe(false);
@@ -180,6 +181,7 @@ describe("the level the shaders and kernels read", () => {
   it("draws the particles with u_quality, the level's index", () => {
     const world = newWorld();
     const emitter = emitterIn(world);
+    emitter.burst(1);
     fxSetQuality("medium");
     world.update(0.1);
     expect(emitterUniform(emitter, "u_quality")).toBe(1);

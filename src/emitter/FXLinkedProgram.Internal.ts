@@ -1,3 +1,5 @@
+import { FXProgramUniforms } from "./FXProgramUniforms.Internal.js";
+
 /** `KHR_parallel_shader_compile`'s query: whether compiling and linking a program has finished. */
 const COMPLETION_STATUS_KHR = 0x91b1;
 
@@ -27,6 +29,8 @@ export class FXLinkedProgram {
   private shaders: readonly WebGLShader[];
   /** `undefined` until the outcome is read; then the failure, or `null` for a usable program. */
   private outcome: FXBuildFailure | null | undefined;
+  /** `undefined` until {@link uniforms} is first read. */
+  private uniformTable: FXProgramUniforms | undefined;
 
   /**
    * Sends the program off: `feedbackVaryings` are captured interleaved, in that order, when there
@@ -90,6 +94,15 @@ export class FXLinkedProgram {
   }
 
   /**
+   * The active uniforms of the program, which every user of it sets them through, read on the first
+   * call: only once {@link resolve} has found the program usable.
+   */
+  public get uniforms(): FXProgramUniforms {
+    this.uniformTable ??= new FXProgramUniforms(this.gl, this.program);
+    return this.uniformTable;
+  }
+
+  /**
    * Reads the outcome, waiting for the build when it has not ended: `null` for a usable program,
    * otherwise why it is not. A failure is logged once, however many users the program has.
    */
@@ -137,7 +150,7 @@ export class FXLinkedProgram {
 
 /**
  * @internal What one user of a shared {@link FXLinkedProgram} reads off it once it is built, such as
- * its uniform locations: read on the first {@link get}, which waits for the build if it has not
+ * the uniforms it sets: read on the first {@link get}, which waits for the build if it has not
  * ended.
  */
 export class FXProgramBinding<T> {
@@ -146,13 +159,13 @@ export class FXProgramBinding<T> {
 
   constructor(
     public readonly linked: FXLinkedProgram,
-    private readonly read: (program: WebGLProgram) => T,
+    private readonly read: (uniforms: FXProgramUniforms) => T,
   ) {}
 
   /** What the built program gives; `null` when it failed to build. */
   public get(): T | null {
     if (this.value === undefined) {
-      this.value = this.linked.resolve() === null ? this.read(this.linked.program) : null;
+      this.value = this.linked.resolve() === null ? this.read(this.linked.uniforms) : null;
     }
     return this.value;
   }

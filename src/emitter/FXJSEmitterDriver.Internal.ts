@@ -86,7 +86,6 @@ export class FXJSEmitterDriver implements FXEmitterDriver {
       parts.material,
       parts.baseGeometry,
     );
-    this.mesh.visible = parts.visible;
   }
 
   public get layout(): FXParticleLayout {
@@ -244,7 +243,6 @@ export class FXJSEmitterDriver implements FXEmitterDriver {
       parts.baseGeometry,
       attributeViews(parts.layout),
     );
-    this.mesh.visible = parts.visible;
     this.currentLayout = parts.layout;
   }
 

@@ -41,8 +41,8 @@ export interface MockGL {
   readonly context: WebGL2RenderingContext;
   /** Every call on the context and on the renderer built around it, in order. */
   readonly calls: MockGLCall[];
-  /** The last value each named uniform was set to (`uniform1i`/`uniform1f`). */
-  readonly uniforms: Map<string, number>;
+  /** The last value each named uniform was set to: a number, or the numbers of a vector or matrix. */
+  readonly uniforms: Map<string, number | readonly number[]>;
   /** Buffers created and not deleted yet. */
   readonly liveBuffers: Set<unknown>;
   /** Textures created and not deleted yet. */
@@ -80,6 +80,7 @@ const CONSTANTS = {
   COPY_WRITE_BUFFER: 0x8f37,
   ACTIVE_UNIFORMS: 0x8b86,
   FLOAT_VEC2: 0x8b50,
+  INT_VEC2: 0x8b53,
   FLOAT_VEC3: 0x8b51,
   FLOAT_VEC4: 0x8b52,
   INT: 0x1404,
@@ -135,6 +136,7 @@ const UNIFORM_TYPES: Readonly<Record<string, number>> = {
   vec3: CONSTANTS.FLOAT_VEC3,
   vec4: CONSTANTS.FLOAT_VEC4,
   int: CONSTANTS.INT,
+  ivec2: CONSTANTS.INT_VEC2,
   mat2: CONSTANTS.FLOAT_MAT2,
   mat3: CONSTANTS.FLOAT_MAT3,
   mat4: CONSTANTS.FLOAT_MAT4,
@@ -149,7 +151,6 @@ const COMPLETION_STATUS_KHR = 0x91b1;
 const RECORDED_ONLY = [
   "compileShader",
   "deleteShader",
-  "attachShader",
   "transformFeedbackVaryings",
   "deleteProgram",
   "deleteVertexArray",
@@ -162,13 +163,6 @@ const RECORDED_ONLY = [
   "bindBufferRange",
   "copyBufferSubData",
   "bufferSubData",
-  "uniformMatrix2fv",
-  "uniformMatrix3fv",
-  "uniformMatrix4fv",
-  "uniform2f",
-  "uniform2fv",
-  "uniform3fv",
-  "uniform4fv",
   "enable",
   "disable",
   "beginTransformFeedback",
@@ -187,20 +181,53 @@ const RECORDED_ONLY = [
   "framebufferTexture2D",
   "viewport",
   "colorMask",
-  "uniform2i",
-  "uniform3f",
 ] as const;
+
+// Uniform uploads of a value other than one number: recorded, and the value kept by name.
+const VALUE_UPLOADS = [
+  "uniform1fv",
+  "uniform1iv",
+  "uniform2fv",
+  "uniform3fv",
+  "uniform4fv",
+  "uniform2iv",
+  "uniform3iv",
+  "uniform4iv",
+  "uniformMatrix2fv",
+  "uniformMatrix3fv",
+  "uniformMatrix4fv",
+] as const;
+
+/** A uniform a shader declares, as `getActiveUniform` reports it. */
+interface MockUniform {
+  readonly name: string;
+  readonly type: number;
+  readonly size: number;
+}
 
 export function mockWebGL(options: MockGLOptions = {}): MockGL {
   const calls: MockGLCall[] = [];
-  const uniforms = new Map<string, number>();
+  const uniforms = new Map<string, number | readonly number[]>();
   const liveBuffers = new Set<unknown>();
   const liveTextures = new Set<unknown>();
   const liveFramebuffers = new Set<unknown>();
   const uniformNames = new Map<unknown, string>();
   const shaderTypes = new Map<unknown, number>();
-  // Every uniform any shader source declares: the program's active uniforms (none compiled away).
-  const declaredUniforms: { readonly name: string; readonly type: number }[] = [];
+  // The uniforms each shader source declares, and the shaders of each program: a program's active
+  // uniforms are those its shaders declare (none compiled away), an array as its `[0]` element.
+  const shaderUniforms = new Map<unknown, MockUniform[]>();
+  const programShaders = new Map<unknown, unknown[]>();
+  const activeUniforms = (program: unknown): MockUniform[] => {
+    const active: MockUniform[] = [];
+    for (const shader of programShaders.get(program) ?? []) {
+      for (const uniform of shaderUniforms.get(shader) ?? []) {
+        if (!active.some((other) => other.name === uniform.name)) {
+          active.push(uniform);
+        }
+      }
+    }
+    return active;
+  };
   let nextId = 1;
   let contextLost = false;
   const linkedPrograms = new Set<unknown>();
@@ -220,10 +247,13 @@ export function mockWebGL(options: MockGLOptions = {}): MockGL {
     });
   };
   const handle = (): { id: number } => ({ id: nextId++ });
-  const setUniform = (location: unknown, value: number): void => {
+  const setUniform = (location: unknown, value: unknown): void => {
     const name = uniformNames.get(location);
     if (name !== undefined) {
-      uniforms.set(name, value);
+      uniforms.set(
+        name,
+        typeof value === "number" ? value : Array.from(value as ArrayLike<number>),
+      );
     }
   };
 
@@ -305,14 +335,21 @@ export function mockWebGL(options: MockGLOptions = {}): MockGL {
     getShaderInfoLog: () => "mock compile failure",
     shaderSource: (...args: unknown[]) => {
       record("shaderSource", args);
+      const declared: MockUniform[] = [];
       for (const match of String(args[1]).matchAll(
-        /^\s*uniform\s+(?:\w+p\s+)?(\w+)\s+([\w$]+);/gm,
+        /^\s*uniform\s+(?:\w+p\s+)?(\w+)\s+([\w$]+)(?:\[(\d+)\])?;/gm,
       )) {
         const type = UNIFORM_TYPES[match[1]];
-        if (type !== undefined && !declaredUniforms.some((uniform) => uniform.name === match[2])) {
-          declaredUniforms.push({ name: match[2], type });
+        if (type !== undefined) {
+          const size = match[3] === undefined ? 1 : Number(match[3]);
+          declared.push({ name: size > 1 ? `${match[2]}[0]` : match[2], type, size });
         }
       }
+      shaderUniforms.set(args[0], declared);
+    },
+    attachShader: (...args: unknown[]) => {
+      record("attachShader", args);
+      programShaders.set(args[0], [...(programShaders.get(args[0]) ?? []), args[1]]);
     },
     getProgramParameter: (...args: unknown[]) => {
       record("getProgramParameter", args);
@@ -321,13 +358,10 @@ export function mockWebGL(options: MockGLOptions = {}): MockGL {
         return options.parallelShaderCompile !== true || builtPrograms.has(program);
       }
       return name === CONSTANTS.ACTIVE_UNIFORMS
-        ? declaredUniforms.length
+        ? activeUniforms(program).length
         : !(options.failLink ?? false);
     },
-    getActiveUniform: (_program: unknown, index: number) => {
-      const uniform = declaredUniforms[index];
-      return uniform === undefined ? null : { name: uniform.name, type: uniform.type, size: 1 };
-    },
+    getActiveUniform: (program: unknown, index: number) => activeUniforms(program)[index] ?? null,
     getProgramInfoLog: () => "mock link failure",
     getUniformLocation: (_program: unknown, name: string) => {
       record("getUniformLocation", [_program, name]);
@@ -347,6 +381,12 @@ export function mockWebGL(options: MockGLOptions = {}): MockGL {
   for (const name of RECORDED_ONLY) {
     context[name] = (...args: unknown[]): void => {
       record(name, args);
+    };
+  }
+  for (const name of VALUE_UPLOADS) {
+    context[name] = (...args: unknown[]): void => {
+      record(name, args);
+      setUniform(args[0], args[args.length - 1]);
     };
   }
 

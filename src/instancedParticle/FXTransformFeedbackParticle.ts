@@ -68,6 +68,11 @@ export class FXTransformFeedbackParticle extends Mesh {
   // `currentIndex` is which half of the pair is the valid, renderable side; the other is what the
   // next transform-feedback pass writes. Never read and written in the same pass.
   private readonly slotBuffers: readonly [WebGLBuffer, WebGLBuffer];
+  // The vertex array reading each half as a pass's inputs, made on the half's first pass.
+  private readonly slotInputs: [
+    WebGLVertexArrayObject | undefined,
+    WebGLVertexArrayObject | undefined,
+  ] = [undefined, undefined];
   private currentIndex: 0 | 1 = 0;
   // The slot the next birth takes, mod capacity: the same cursor as `FXInstancedParticle`'s.
   private cursor = 0;
@@ -111,6 +116,40 @@ export class FXTransformFeedbackParticle extends Mesh {
   /** The half a transform-feedback pass reads as its input - last pass's result. */
   public readBuffer(): WebGLBuffer {
     return this.slotBuffers[this.currentIndex];
+  }
+
+  /**
+   * Binds the vertex array that reads the current half as a transform-feedback pass's inputs, a
+   * slot field's index its input location (see `FXSlotLayout`). The bind is raw, so the caller owes
+   * three a state reset.
+   */
+  public bindReadInputs(): void {
+    const gl = this.gl;
+    const index = this.currentIndex;
+    const known = this.slotInputs[index];
+    if (known !== undefined) {
+      gl.bindVertexArray(known);
+      return;
+    }
+    const inputs = gl.createVertexArray();
+    this.slotInputs[index] = inputs;
+    gl.bindVertexArray(inputs);
+    const slotBytes = this.slot.stride * Float32Array.BYTES_PER_ELEMENT;
+    gl.bindBuffer(gl.ARRAY_BUFFER, this.slotBuffers[index]);
+    const { fields } = this.slot;
+    for (let location = 0; location < fields.length; location += 1) {
+      const field = fields[location];
+      gl.vertexAttribPointer(
+        location,
+        field.components,
+        gl.FLOAT,
+        false,
+        slotBytes,
+        field.offset * Float32Array.BYTES_PER_ELEMENT,
+      );
+      gl.enableVertexAttribArray(location);
+    }
+    gl.bindBuffer(gl.ARRAY_BUFFER, null);
   }
 
   /** The half a transform-feedback pass writes - the stale one, current once swapped. */
@@ -182,6 +221,11 @@ export class FXTransformFeedbackParticle extends Mesh {
     (this.material as Material | undefined)?.dispose();
     for (const buffer of this.slotBuffers) {
       this.gl.deleteBuffer(buffer);
+    }
+    for (const inputs of this.slotInputs) {
+      if (inputs !== undefined) {
+        this.gl.deleteVertexArray(inputs);
+      }
     }
   }
 
