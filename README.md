@@ -207,13 +207,21 @@ shot.spawnAt({
 ### Compiling ahead
 
 Shaders compile on the first frame they draw in, for an emitter the first frame it has particles,
-and that frame can stall. `compile()` does it ahead of time, for example behind a loading screen:
+and that frame can stall. Some GPU drivers, Metal on iPhone among them, also build part of a draw
+only when it first runs. `compile()` prepares both, for example behind a loading screen:
 
 ```ts
 const effect = new MyEffect(assets, { renderer, camera });
-await effect.compile(renderer, camera, scene);
 scene.add(effect);
+await effect.compile(renderer, camera, scene);
+renderer.render(scene, camera);
 ```
+
+`compile()` resolves once the programs are built. The first frame after that which draws the effect
+draws every emitter with no particle shown, into every target the effect is drawn into, and the
+driver builds the rest of its draws there. That frame can stall, so draw it while a stall does not
+show: behind the loading screen, as above, or at a moment the game holds still. After it the effect
+can leave the scene.
 
 `compile()` also waits for the programs of the GPU simulation and the GPU sort, which three does
 not build. `simulationReady()` waits for them alone, for a game that compiles three's programs
@@ -223,6 +231,8 @@ itself:
 await renderer.compileAsync(scene, camera);
 await effect.simulationReady();
 ```
+
+Such a game leaves the first draw of each emitter to the first frame it has particles.
 
 - On three r157 `compile()` compiles the whole `scene` synchronously and stalls until three's
   programs are built, so add the effect to the scene before the call. From r158 it waits without
@@ -235,9 +245,11 @@ await effect.simulationReady();
 - A program the driver rejects does not reject `compile()` or `simulationReady()`. The failure is
   logged and `getEmitter(name)?.simulationFailure` holds the driver's log. Without its simulation program the
   emitter spawns no particles, and without its sort program it draws them unsorted.
-- If the effect draws into a post-processing buffer, set that render target on the renderer before
-  `compile()`.
-- Shadow pass shaders are not compiled ahead.
+- `compile()` builds three's programs for the render target set on the renderer. If the effect
+  draws into a post-processing buffer, set that target before the call: the programs for any other
+  target build, with a stall, in the first frame that draws the effect.
+- Shadow pass shaders build in the first frame that draws the effect, when the shadow map is
+  rendered in it.
 - An effect built after every earlier copy of it was disposed compiles again.
 
 ## Driving it from code

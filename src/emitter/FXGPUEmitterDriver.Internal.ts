@@ -223,6 +223,31 @@ export class FXGPUEmitterDriver implements FXEmitterDriver {
     this.order?.prepare(this.mesh.readBuffer(), eye);
   }
 
+  /** The simulation pass runs as a birth probe does (`seedProbe`), into a scratch slot, with the
+   *  program and inputs of every pass over the ring and no slot of it written. */
+  public runWarmUpPasses(
+    transform: FXEmitterTransform,
+    inherited: Float32Array,
+    eye: FXSortEye | undefined,
+  ): void {
+    const gl = this.gl;
+    const scratch = gl.createBuffer();
+    gl.bindBuffer(gl.COPY_WRITE_BUFFER, scratch);
+    gl.bufferData(
+      gl.COPY_WRITE_BUFFER,
+      this.mesh.slot.stride * Float32Array.BYTES_PER_ELEMENT,
+      gl.STREAM_COPY,
+    );
+    gl.bindBuffer(gl.COPY_WRITE_BUFFER, null);
+    this.simulation.seedProbe(this.mesh, scratch, transform, inherited);
+    gl.deleteBuffer(scratch);
+    this.order?.prepare(this.mesh.readBuffer(), eye);
+  }
+
+  public setDrawsWhileEmpty(value: boolean): void {
+    this.mesh.setDrawsWhileEmpty(value);
+  }
+
   public applyBindingValues(values: Readonly<Record<string, number | Float32Array>>): void {
     this.simulation.applyBindingValues(values);
   }

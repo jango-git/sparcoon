@@ -102,6 +102,20 @@ export interface FXEmitterDriver {
    * a GPU driver built without it has no textures.
    */
   prepareDraw(eye: FXSortEye | undefined): void;
+  /**
+   * Runs each pass of its own simulation once, without changing a particle, so that the graphics
+   * driver builds what it builds when a pass first runs. The simulation pass runs from `transform`
+   * and `inherited` into a buffer outside the ring, the sort from `eye` when the driver sorts. A
+   * CPU simulation runs none. The passes leave three's state stale (see `deferStateReset`).
+   */
+  runWarmUpPasses(
+    transform: FXEmitterTransform,
+    inherited: Float32Array,
+    eye: FXSortEye | undefined,
+  ): void;
+  /** Whether its mesh draws one dead slot while it has no particle, so that its draw happens with
+   *  nothing shown (see `FXInstancedParticle.setDrawsWhileEmpty`). */
+  setDrawsWhileEmpty(value: boolean): void;
   applyBindingValues(values: Readonly<Record<string, number | Float32Array>>): void;
   /** Kills all live particles and rewinds the ring cursor. */
   reset(): void;

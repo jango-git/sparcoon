@@ -175,6 +175,10 @@ export class FXTrail implements FXParticleStrip {
     this.syncDrawnSegments();
   }
 
+  public setDrawsWhileEmpty(value: boolean): void {
+    this.strip.setDrawsWhileEmpty(value);
+  }
+
   public fadedBy(sinceDeath: number): boolean {
     return this.oldestPointAge <= sinceDeath;
   }

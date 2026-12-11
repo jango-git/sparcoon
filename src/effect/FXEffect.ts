@@ -1,10 +1,10 @@
+import type { Mesh } from "three";
 import {
   type BufferGeometry,
   type Camera,
   type Data3DTexture,
   Group,
   Matrix4,
-  Mesh,
   Object3D,
   Quaternion,
   Vector3,
@@ -30,7 +30,9 @@ import { whenProgramsSettle } from "../emitter/FXLinkedProgram.Internal.js";
 import { particleSlotLayout } from "../instancedParticle/FXParticleSlot.js";
 import { warnInDevelopment } from "../miscellaneous/asserts.js";
 import { fxGetQuality, type FXQualityLevel, qualityReaches } from "../quality/FXQuality.js";
+import { flushStateResets } from "../render/FXDeferredStateReset.Internal.js";
 import type { FXExternalTexture } from "../render/FXExternalTexture.js";
+import { onFirstDraw } from "../render/FXFirstDraw.Internal.js";
 import { FXMesh } from "../render/FXMesh.js";
 import { compilePrograms } from "../render/FXProgramCompile.Internal.js";
 import { FX_STRIP_KINDS, type FXStripKind, type FXStripOptions } from "../strip/FXStripOptions.js";
@@ -232,32 +234,6 @@ function requireWebGLRenderer(renderer: WebGLRenderer): void {
   }
 }
 
-/**
- * Checks the renderer of an effect built without `options.renderer` on its first draw: three calls
- * every drawn object's `onBeforeRender` with the renderer drawing it. Once one mesh passed, the
- * check is removed from every mesh that still has it, so later frames pay nothing and a hook the
- * caller set in the meantime stays. A failing check stays and throws every frame.
- */
-function checkRendererOnFirstDraw(effect: Object3D): void {
-  const meshes: Object3D[] = [];
-  effect.traverse((object) => {
-    if (object instanceof Mesh) {
-      meshes.push(object);
-    }
-  });
-  const check = (renderer: WebGLRenderer): void => {
-    requireWebGLRenderer(renderer);
-    for (const mesh of meshes) {
-      if (mesh.onBeforeRender === check) {
-        Reflect.deleteProperty(mesh, "onBeforeRender");
-      }
-    }
-  };
-  for (const mesh of meshes) {
-    mesh.onBeforeRender = check;
-  }
-}
-
 /** An emitter of the effect as built: its spec, its runtime emitter, the render artifacts its
  *  parameters reach (its particles', trail's and ribbon's, each when it has one), and the
  *  parameters its tracks drive now. */
@@ -332,6 +308,8 @@ export abstract class FXEffect extends Group<FXEffectEventMap> {
   private disposed = false;
   // What spawnAt fires, or why the effect cannot be spawned at a point; read on its first call.
   private pointSpawns: readonly FXPointSpawn[] | Error | undefined;
+  /** Takes the first-draw hooks off, set while it warms up (see startWarmUp). */
+  private cancelWarmUp: (() => void) | undefined;
 
   protected constructor(
     specification: FXEffectSpec,
@@ -442,7 +420,7 @@ export abstract class FXEffect extends Group<FXEffectEventMap> {
     // Self-subscribe: from here the world drives this effect every frame; dispose() unsubscribes.
     this.world.registerEffect(this);
     if (options.renderer === undefined) {
-      checkRendererOnFirstDraw(this);
+      onFirstDraw(this, "onBeforeRender", requireWebGLRenderer);
     }
   }
 
@@ -618,9 +596,11 @@ export abstract class FXEffect extends Group<FXEffectEventMap> {
 
   /**
    * Compiles this effect's shader programs ahead of its first frame, lit by `scene`'s lights and
-   * fog, and waits for its GPU simulation ({@link simulationReady}). Resolves once both are ready.
-   * See the README's "Compiling ahead" for what it does not cover and how to keep the programs
-   * compiled.
+   * fog, and waits for its GPU simulation ({@link simulationReady}). Once both are ready it runs
+   * each pass of the GPU simulation once and resolves. From then until the first frame that draws
+   * the effect has ended, every emitter draws with no particle shown, so that frame builds what a
+   * graphics driver builds when a draw first runs. See the README's "Compiling ahead" for what it
+   * does not cover and how to keep the programs compiled.
    */
   public compile(renderer: WebGLRenderer, camera: Camera, scene?: Object3D): Promise<void> {
     try {
@@ -632,7 +612,9 @@ export abstract class FXEffect extends Group<FXEffectEventMap> {
       return Promise.resolve();
     }
     const drawPrograms = compilePrograms(renderer, this, camera, scene);
-    return Promise.all([drawPrograms, this.simulationReady()]).then(() => undefined);
+    return Promise.all([drawPrograms, this.simulationReady()]).then(() => {
+      this.startWarmUp();
+    });
   }
 
   /**
@@ -658,9 +640,52 @@ export abstract class FXEffect extends Group<FXEffectEventMap> {
     }
     this.disposed = true;
     this.playing = false;
+    this.cancelWarmUp?.();
+    this.cancelWarmUp = undefined;
     this.world.unregisterEffect(this);
     this.destroyContents();
     this.removeFromParent();
+  }
+
+  /**
+   * Runs each emitter's own GPU passes once and has every emitter and mesh draw (see
+   * `FXEmitter.startWarmUp`) until the first frame that draws one of them has ended. A timer set on
+   * the first draw runs after the task that drew it, so after every pass of that frame. Outside
+   * the world's tick, it makes the reset of three's state the passes owe. A no-op while it already
+   * warms up.
+   */
+  private startWarmUp(): void {
+    if (this.disposed || this.cancelWarmUp !== undefined) {
+      return;
+    }
+    try {
+      for (const entry of this.emitters) {
+        entry.emitter.startWarmUp();
+      }
+    } finally {
+      flushStateResets();
+    }
+    for (const entry of this.meshes) {
+      entry.mesh.startWarmUp();
+    }
+    this.cancelWarmUp = onFirstDraw(this, "onAfterRender", () => {
+      setTimeout(() => {
+        this.finishWarmUp();
+      }, 0);
+    });
+  }
+
+  private finishWarmUp(): void {
+    if (this.disposed) {
+      return;
+    }
+    this.cancelWarmUp = undefined;
+    for (const entry of this.emitters) {
+      entry.emitter.finishWarmUp();
+    }
+    for (const entry of this.meshes) {
+      entry.mesh.finishWarmUp();
+    }
   }
 
   /** Throws unless every name of `inherited` is an emitter of the effect, handed as many values

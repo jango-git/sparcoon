@@ -225,6 +225,12 @@ export class FXJSEmitterDriver implements FXEmitterDriver {
     this.mesh.sortByDistance(eye);
   }
 
+  public runWarmUpPasses(): void {}
+
+  public setDrawsWhileEmpty(value: boolean): void {
+    this.mesh.setDrawsWhileEmpty(value);
+  }
+
   public applyBindingValues(values: Readonly<Record<string, number | Float32Array>>): void {
     this.simulation.applyBindingValues(values);
   }

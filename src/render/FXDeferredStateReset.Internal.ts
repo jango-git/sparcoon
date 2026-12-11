@@ -11,10 +11,17 @@ export function deferStateReset(renderer: WebGLRenderer): void {
   owing.add(renderer);
 }
 
-/** @internal Resets every renderer marked since the last flush; call before anything draws. */
+/**
+ * @internal Resets every renderer marked since the last flush; call before anything draws. The
+ * render target each one had set stays set: `resetState()` alone would drop it.
+ */
 export function flushStateResets(): void {
   for (const renderer of owing) {
+    const target = renderer.getRenderTarget();
+    const face = renderer.getActiveCubeFace();
+    const level = renderer.getActiveMipmapLevel();
     renderer.resetState();
+    renderer.setRenderTarget(target, face, level);
   }
   owing.clear();
 }

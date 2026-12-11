@@ -316,6 +316,18 @@ describe("three state reset after GPU passes", () => {
     expect(callsNamed(mock.gl, "resetState")).toHaveLength(2);
   });
 
+  it("keeps the render target the renderer had set across the reset", () => {
+    const mock = mockRenderer();
+    const { emitter, world } = emitterOn(mock, {});
+    const target = new WebGLRenderTarget(1, 1);
+    mock.renderTarget = target;
+    emitter.burst(1);
+    world.update(1 / 60);
+    const names = mock.gl.calls.map((call) => call.name);
+    expect(names.lastIndexOf("setRenderTarget")).toBeGreaterThan(names.lastIndexOf("resetState"));
+    expect(mock.renderTarget).toBe(target);
+  });
+
   it("prewarm() resets once at its end, outside any world update", () => {
     const { emitter, gl } = gpuEmitter(8);
     emitter.burst(1);

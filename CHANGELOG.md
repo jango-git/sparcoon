@@ -5,6 +5,23 @@ Every notable change to sparcoon, as it affects a game playing effects exported 
 major is 0, a minor release may change what an exported effect is made of, and an effect plays only
 on the minor it was built for - after such an update, re-export every effect.
 
+## 0.27.3 - 2026-12-11
+
+### Changed
+
+- `compile()` also prepares the first draw of the effect. The first frame after it resolves that
+  draws the effect draws every emitter with no particle shown, so a GPU driver that builds part of
+  a draw only when it first runs, such as Metal on iPhone, does it in that frame and not in the
+  first frame the effect plays in. Draw that frame while a stall does not show, for example behind
+  the loading screen. Shadow pass shaders build in it too, when the shadow map is rendered in it.
+  See [Compiling ahead](README.md#compiling-ahead).
+
+### Fixed
+
+- A render target set on the renderer before `FXWorld.update` was dropped, and the frame drew into
+  the canvas, whenever an emitter simulated on the GPU had run in that update. `prewarm()` dropped
+  it the same way.
+
 ## 0.27.2 - 2026-12-08
 
 Effects exported for 0.27 play as they are.

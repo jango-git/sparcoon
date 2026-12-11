@@ -190,6 +190,9 @@ export class FXEmitter extends Object3D {
   };
   private readonly stripBirth: FXStripBirth;
 
+  /** Whether its meshes draw even with nothing alive, from startWarmUp to finishWarmUp. */
+  private warmingUp = false;
+
   private destroyed = false;
 
   /** @internal Use {@link FXEmitter.fromArtifacts}. */
@@ -744,6 +747,36 @@ export class FXEmitter extends Object3D {
   }
 
   /**
+   * @internal Readies this emitter's first draw for `FXEffect.compile`. Runs each pass of its own
+   * GPU simulation once, then shows its particles and strips, each drawing at least one dead slot
+   * or segment, until {@link finishWarmUp}. Nothing shows, but every draw happens, and so does
+   * what a graphics driver builds when a draw first runs. No particle is born, killed or changed.
+   * The passes leave three's state stale (see `deferStateReset`).
+   */
+  public startWarmUp(): void {
+    if (this.destroyed) {
+      return;
+    }
+    const eye = this.sort === undefined ? undefined : this.sortEye();
+    this.driver.runWarmUpPasses(this.simulation.tickPose, this.defaultInherited, eye);
+    this.warmingUp = true;
+    this.driver.setDrawsWhileEmpty(true);
+    this.strips.setDrawsWhileEmpty(true);
+    this.updateVisibility();
+  }
+
+  /** @internal Ends what {@link startWarmUp} started: its meshes draw what they hold again. */
+  public finishWarmUp(): void {
+    if (this.destroyed || !this.warmingUp) {
+      return;
+    }
+    this.warmingUp = false;
+    this.driver.setDrawsWhileEmpty(false);
+    this.strips.setDrawsWhileEmpty(false);
+    this.updateVisibility();
+  }
+
+  /**
    * Kills all live particles and cancels all active plays and pending bursts. Until the next birth
    * the emitter then has nothing to simulate, and skips its ticks.
    */
@@ -1241,13 +1274,14 @@ export class FXEmitter extends Object3D {
   }
 
   /**
-   * Leaves the particles, trail and ribbon out of the frame while the emitter is settled, and the
-   * particles while it draws none (see `particleMeshParts`): three neither visits nor draws a hidden
-   * mesh, the shadow pass included. Three compiles the materials of hidden meshes as well, so
-   * `FXEffect.compile` still builds their programs ahead.
+   * Leaves the particles, trail and ribbon out of the frame while the emitter is settled, unless
+   * it warms up (see {@link startWarmUp}), and the particles while it draws none (see
+   * `particleMeshParts`): three neither visits nor draws a hidden mesh, the shadow pass included.
+   * Three compiles the materials of hidden meshes as well, so `FXEffect.compile` still builds
+   * their programs ahead.
    */
   private updateVisibility(): void {
-    const drawn = !this.settled;
+    const drawn = !this.settled || this.warmingUp;
     this.mesh.visible = drawn && this.particleDraw !== undefined;
     for (const strip of this.strips.all) {
       strip.mesh.visible = drawn;
@@ -1279,10 +1313,16 @@ export class FXEmitter extends Object3D {
     let eye: FXSortEye | undefined;
     if (this.sortingAccumulator >= 1) {
       this.sortingAccumulator -= 1;
-      const camera = this.camera?.getWorldPosition(this.sortingCameraWorldPosition);
-      eye = camera === undefined ? undefined : this.simulation.sortEye(camera);
+      eye = this.sortEye();
     }
     this.driver.prepareDraw(eye);
+  }
+
+  /** Where a sort measures from now, the camera's position in the simulation space, or
+   *  `undefined` without a camera, so that the particles keep their last order. */
+  private sortEye(): FXSortEye | undefined {
+    const camera = this.camera?.getWorldPosition(this.sortingCameraWorldPosition);
+    return camera === undefined ? undefined : this.simulation.sortEye(camera);
   }
 }
 

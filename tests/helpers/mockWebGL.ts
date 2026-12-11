@@ -444,6 +444,13 @@ export function mockRenderer(options: MockGLOptions = {}): MockRenderer {
     },
     properties: { get: (object: object) => properties(object) },
     getRenderTarget: () => mock.renderTarget,
+    getActiveCubeFace: () => 0,
+    getActiveMipmapLevel: () => 0,
+    setRenderTarget: (target: WebGLRenderTarget | null) => {
+      gl.calls.push({ name: "setRenderTarget", args: [target] });
+      mock.renderTarget = target;
+    },
+    compileAsync: () => Promise.resolve(),
   };
   const mock: MockRenderer = {
     renderer: renderer as unknown as WebGLRenderer,

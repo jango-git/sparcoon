@@ -134,6 +134,10 @@ export class FXRibbon implements FXParticleStrip {
     this.strip.segments = 0;
   }
 
+  public setDrawsWhileEmpty(value: boolean): void {
+    this.strip.setDrawsWhileEmpty(value);
+  }
+
   // It draws only the particles alive now.
   public fadedBy(): boolean {
     return true;

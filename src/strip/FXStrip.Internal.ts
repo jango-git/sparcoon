@@ -34,6 +34,8 @@ export interface FXParticleStrip {
   record(frame: FXStripFrame): void;
   /** Forgets everything recorded: it draws nothing until the next record. */
   reset(): void;
+  /** Draws one segment even when it has nothing to draw (see {@link FXStripMesh.setDrawsWhileEmpty}). */
+  setDrawsWhileEmpty(value: boolean): void;
   /** Whether it draws nothing from before the emitter's last particle died, `sinceDeath` seconds
    *  ago - so the emitter can settle without cutting anything visible. */
   fadedBy(sinceDeath: number): boolean;
@@ -52,6 +54,9 @@ export class FXStripMesh {
 
   private readonly geometry: InstancedBufferGeometry;
   private readonly threeMaterial: ShaderMaterial;
+  /** How many segments the strip asked to draw. */
+  private requestedSegments = 0;
+  private drawsWhileEmpty = false;
 
   constructor(
     name: string,
@@ -80,7 +85,18 @@ export class FXStripMesh {
 
   /** How many segments the draw covers. */
   public set segments(count: number) {
-    this.geometry.instanceCount = count;
+    this.requestedSegments = count;
+    this.syncDrawnSegments();
+  }
+
+  /**
+   * Sets whether it draws one segment while the strip asks for none. Its points then read as dead
+   * (a strip asks for none only while every point it records is dead), so the segment is clipped
+   * and nothing shows, but the draw happens. Off by default.
+   */
+  public setDrawsWhileEmpty(value: boolean): void {
+    this.drawsWhileEmpty = value;
+    this.syncDrawnSegments();
   }
 
   public destroy(): void {
@@ -89,5 +105,10 @@ export class FXStripMesh {
     this.geometry.dispose();
     this.threeMaterial.dispose();
     this.material.destroy();
+  }
+
+  private syncDrawnSegments(): void {
+    const count = this.requestedSegments;
+    this.geometry.instanceCount = count > 0 || !this.drawsWhileEmpty ? count : 1;
   }
 }

@@ -63,6 +63,8 @@ export class FXInstancedParticle extends Mesh {
   private liveBeforeUpdate = new Uint8Array(0);
   private liveBeforeUpdateCaptured = false;
 
+  private drawsWhileEmpty = false;
+
   private sortingIndices: Int32Array = new Int32Array(0);
   private sortingSquaredDistances: Float64Array = new Float64Array(0);
   private sortingTemporaryBuffer: Float32Array = new Float32Array(0);
@@ -124,6 +126,15 @@ export class FXInstancedParticle extends Mesh {
    */
   public get overflowCount(): number {
     return this.overflowCountInternal;
+  }
+
+  /**
+   * Sets whether the geometry draws one instance while no particle is live. That slot is dead and
+   * clipped like every dead one, so nothing shows, but the draw happens. Off by default.
+   */
+  public setDrawsWhileEmpty(value: boolean): void {
+    this.drawsWhileEmpty = value;
+    this.syncDrawnInstances();
   }
 
   /**
@@ -352,9 +363,14 @@ export class FXInstancedParticle extends Mesh {
     this.views = views;
   }
 
-  // Draws the drawn range while any particle is live, else nothing - an all-dead range would only
-  // run the vertex shader to clip every instance.
+  /** Draws the drawn range while any particle is live, else nothing (an all-dead range would only
+   *  run the vertex shader to clip every instance), or the first slot while drawsWhileEmpty, dead
+   *  as every slot is with nothing live. */
   private syncDrawnInstances(): void {
-    this.instancedGeometry.instanceCount = this.liveCountInternal > 0 ? this.highWaterMark : 0;
+    if (this.liveCountInternal > 0) {
+      this.instancedGeometry.instanceCount = this.highWaterMark;
+    } else {
+      this.instancedGeometry.instanceCount = this.drawsWhileEmpty ? 1 : 0;
+    }
   }
 }

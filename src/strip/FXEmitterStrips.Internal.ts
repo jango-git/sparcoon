@@ -79,6 +79,7 @@ export function fxEmitterStripMesh(emitter: FXEmitter, kind: FXStripKind): Mesh 
 export class FXEmitterStrips {
   private readonly strips: { [K in FXStripKind]?: FXParticleStrip } = {};
   private readonly warned = new Set<FXStripKind>();
+  private drawsWhileEmpty = false;
 
   constructor(
     private readonly owner: Object3D,
@@ -137,6 +138,7 @@ export class FXEmitterStrips {
     this.strips[kind]?.destroy();
     this.strips[kind] = next;
     if (next !== undefined) {
+      next.setDrawsWhileEmpty(this.drawsWhileEmpty);
       // After the particles and every strip drawn before it.
       this.owner.add(next.mesh);
       for (const later of FX_STRIP_KINDS.slice(FX_STRIP_KINDS.indexOf(kind) + 1)) {
@@ -157,6 +159,15 @@ export class FXEmitterStrips {
   public reset(): void {
     for (const strip of this.all) {
       strip.reset();
+    }
+  }
+
+  /** Whether every strip, and every strip replacing one later, draws a segment even when it has
+   *  nothing to draw (see `FXParticleStrip.setDrawsWhileEmpty`). */
+  public setDrawsWhileEmpty(value: boolean): void {
+    this.drawsWhileEmpty = value;
+    for (const strip of this.all) {
+      strip.setDrawsWhileEmpty(value);
     }
   }
 

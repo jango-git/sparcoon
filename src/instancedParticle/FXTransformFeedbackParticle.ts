@@ -78,6 +78,9 @@ export class FXTransformFeedbackParticle extends Mesh {
   private cursor = 0;
   // The views bound over the current half - the current render's (see `particleLayout`).
   private views: readonly FXPackedAttribute[] = [];
+  /** Whether a slot was claimed since the last drop, from when on every slot is drawn. */
+  private claimed = false;
+  private drawsWhileEmpty = false;
 
   constructor(
     gl: WebGL2RenderingContext,
@@ -111,6 +114,16 @@ export class FXTransformFeedbackParticle extends Mesh {
    */
   public get nextSlot(): number {
     return this.cursor;
+  }
+
+  /**
+   * Sets whether the geometry draws one slot while none was claimed since the last drop. That
+   * slot is zero, so dead and clipped like every dead one, and nothing shows, but the draw
+   * happens. Off by default.
+   */
+  public setDrawsWhileEmpty(value: boolean): void {
+    this.drawsWhileEmpty = value;
+    this.syncDrawnInstances();
   }
 
   /** The half a transform-feedback pass reads as its input - last pass's result. */
@@ -178,7 +191,8 @@ export class FXTransformFeedbackParticle extends Mesh {
   public claim(count: number): number {
     const start = this.cursor;
     this.cursor = (this.cursor + count) % this.capacity;
-    this.instancedGeometry.instanceCount = this.capacity;
+    this.claimed = true;
+    this.syncDrawnInstances();
     return start;
   }
 
@@ -187,7 +201,8 @@ export class FXTransformFeedbackParticle extends Mesh {
   public drop(): void {
     this.zeroSlotBuffers();
     this.cursor = 0;
-    this.instancedGeometry.instanceCount = 0;
+    this.claimed = false;
+    this.syncDrawnInstances();
   }
 
   /**
@@ -257,5 +272,15 @@ export class FXTransformFeedbackParticle extends Mesh {
       this.gl.bufferData(this.gl.ARRAY_BUFFER, bytes, this.gl.DYNAMIC_DRAW);
     }
     this.gl.bindBuffer(this.gl.ARRAY_BUFFER, null);
+  }
+
+  /** Every slot once one was claimed (the material clips dead ones), else none, or the first,
+   *  zero and so dead, while drawsWhileEmpty. */
+  private syncDrawnInstances(): void {
+    if (this.claimed) {
+      this.instancedGeometry.instanceCount = this.capacity;
+    } else {
+      this.instancedGeometry.instanceCount = this.drawsWhileEmpty ? 1 : 0;
+    }
   }
 }

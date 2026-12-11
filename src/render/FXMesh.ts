@@ -67,6 +67,8 @@ export class FXMesh extends Mesh {
   // The depth material we built for a shadow caster (undefined when not casting), kept so `destroy`
   // can free it without reading the loosely typed inherited `customDepthMaterial`.
   private readonly depthMaterial?: Material;
+  /** The host's `frustumCulled` while it warms up (see startWarmUp), undefined otherwise. */
+  private frustumCulledBeforeWarmUp: boolean | undefined;
 
   private destroyed = false;
 
@@ -168,6 +170,28 @@ export class FXMesh extends Mesh {
         qualityIndex(level),
       ),
     );
+  }
+
+  /**
+   * @internal Readies its first draw for `FXEffect.compile`. Until {@link finishWarmUp} it is
+   * drawn even outside the camera's view, so that what a graphics driver builds when a draw first
+   * runs is built in the next frame that draws the scene it is in.
+   */
+  public startWarmUp(): void {
+    if (this.destroyed || this.frustumCulledBeforeWarmUp !== undefined) {
+      return;
+    }
+    this.frustumCulledBeforeWarmUp = this.frustumCulled;
+    this.frustumCulled = false;
+  }
+
+  /** @internal Ends what {@link startWarmUp} started. */
+  public finishWarmUp(): void {
+    if (this.frustumCulledBeforeWarmUp === undefined) {
+      return;
+    }
+    this.frustumCulled = this.frustumCulledBeforeWarmUp;
+    this.frustumCulledBeforeWarmUp = undefined;
   }
 
   /** @internal Forgets the motion baseline: the next tick reads its pose as no motion (a timeline
