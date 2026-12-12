@@ -7,12 +7,20 @@ on the minor it was built for - after such an update, re-export every effect.
 
 ## Unreleased
 
+### Changed
+
+- On three r158 and later without `KHR_parallel_shader_compile`, `compile()` also waits for the
+  link of each of three's programs, one per timer callback, and the first frame that draws the
+  effect no longer waits for the links.
+
 ### Fixed
 
 - Since 0.27.2 an emitter simulated on the GPU could log GL_INVALID_OPERATION and skip a step of
   its simulation, or lose births, when it ran a second pass before the next render: a burst at
   another pose, such as one of `FXEffect.spawnAt`, or two `FXWorld.update` calls between renders.
   Whether an emitter was hit depended on the order the render drew the scene in.
+- `compile()` on three r158 to r185 no longer throws a `TypeError` about `isReady` from a timer
+  when the effect is disposed, or an emitter's render or strip is replaced, before it resolves.
 
 ## 0.27.3 - 2026-12-11
 

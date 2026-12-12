@@ -24,8 +24,8 @@ import {
 } from "../../src/behaviorTransformFeedbackLayout";
 import { FXCameraView } from "../../src/emitter/FXCameraView.Internal";
 import { FXEmitter } from "../../src/emitter/FXEmitter";
-import { whenProgramsSettle } from "../../src/emitter/FXLinkedProgram.Internal";
 import { fxSetCameraDepth } from "../../src/render/FXCameraDepth";
+import { whenProgramsSettle } from "../../src/render/FXProgramBuild.Internal";
 import { FXWorld } from "../../src/world/FXWorld";
 import { behaviorArtifact, unlitArtifact } from "../helpers/artifacts";
 import { effectSpec, emitterSpec, TestEffect } from "../helpers/effectSpecs";

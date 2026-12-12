@@ -1,10 +1,8 @@
+import type { FXProgramBuild } from "../render/FXProgramBuild.Internal.js";
 import { FXProgramUniforms } from "./FXProgramUniforms.Internal.js";
 
 /** `KHR_parallel_shader_compile`'s query: whether compiling and linking a program has finished. */
 const COMPLETION_STATUS_KHR = 0x91b1;
-
-/** How often {@link whenProgramsSettle} polls, as three's `compileAsync` does. */
-const POLL_INTERVAL_MS = 10;
 
 /** Why a program cannot be used: the step that failed and what the driver logged. */
 interface FXBuildFailure {
@@ -21,7 +19,7 @@ interface FXBuildFailure {
  * has ended without waiting for it. Without it there is no such question, and only
  * {@link resolve} learns the outcome.
  */
-export class FXLinkedProgram {
+export class FXLinkedProgram implements FXProgramBuild {
   public readonly program: WebGLProgram;
 
   private readonly parallelCompile: object | null;
@@ -169,39 +167,6 @@ export class FXProgramBinding<T> {
     }
     return this.value;
   }
-}
-
-/**
- * @internal Resolves once every one of `programs` can be used or has failed. They are polled from
- * timers, never in the call, so the wait goes on while nothing renders. A program on a context
- * without `KHR_parallel_shader_compile` cannot be polled: it is waited for, one per timer
- * callback, so each wait is a pause of its own instead of one long pause.
- */
-export function whenProgramsSettle(programs: readonly FXLinkedProgram[]): Promise<void> {
-  const pending = new Set(programs);
-  if (pending.size === 0) {
-    return Promise.resolve();
-  }
-  return new Promise((resolve) => {
-    const check = (): void => {
-      let waited = false;
-      for (const program of pending) {
-        if (program.settled) {
-          pending.delete(program);
-        } else if (!program.building && !waited) {
-          program.resolve();
-          pending.delete(program);
-          waited = true;
-        }
-      }
-      if (pending.size === 0) {
-        resolve();
-        return;
-      }
-      setTimeout(check, waited ? 0 : POLL_INTERVAL_MS);
-    };
-    setTimeout(check, 0);
-  });
 }
 
 function compileShader(

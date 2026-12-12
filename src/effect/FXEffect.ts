@@ -26,7 +26,7 @@ import {
 import { cameraUseOf, FXEmitter, type FXPreparedEmitter } from "../emitter/FXEmitter.js";
 import type { FXAppAssets } from "../emitter/FXFromArtifactsOptions.js";
 import { assertValidInheritCopies, assertValidInherited } from "../emitter/FXInheritance.js";
-import { whenProgramsSettle } from "../emitter/FXLinkedProgram.Internal.js";
+import type { FXLinkedProgram } from "../emitter/FXLinkedProgram.Internal.js";
 import { particleSlotLayout } from "../instancedParticle/FXParticleSlot.js";
 import { warnInDevelopment } from "../miscellaneous/asserts.js";
 import { fxGetQuality, type FXQualityLevel, qualityReaches } from "../quality/FXQuality.js";
@@ -34,6 +34,7 @@ import { flushStateResets } from "../render/FXDeferredStateReset.Internal.js";
 import type { FXExternalTexture } from "../render/FXExternalTexture.js";
 import { onFirstDraw } from "../render/FXFirstDraw.Internal.js";
 import { FXMesh } from "../render/FXMesh.js";
+import { type FXProgramBuild, whenProgramsSettle } from "../render/FXProgramBuild.Internal.js";
 import { compilePrograms } from "../render/FXProgramCompile.Internal.js";
 import { FX_STRIP_KINDS, type FXStripKind, type FXStripOptions } from "../strip/FXStripOptions.js";
 import { FXWorld } from "../world/FXWorld.js";
@@ -611,8 +612,13 @@ export abstract class FXEffect extends Group<FXEffectEventMap> {
     if (this.disposed) {
       return Promise.resolve();
     }
-    const drawPrograms = compilePrograms(renderer, this, camera, scene);
-    return Promise.all([drawPrograms, this.simulationReady()]).then(() => {
+    let drawPrograms: FXProgramBuild[];
+    try {
+      drawPrograms = compilePrograms(renderer, this, camera, scene);
+    } catch (error) {
+      return Promise.reject(error);
+    }
+    return whenProgramsSettle([...drawPrograms, ...this.simulationPrograms()]).then(() => {
       this.startWarmUp();
     });
   }
@@ -627,7 +633,7 @@ export abstract class FXEffect extends Group<FXEffectEventMap> {
     if (this.disposed) {
       return Promise.resolve();
     }
-    return whenProgramsSettle(this.emitters.flatMap((entry) => entry.emitter.simulationPrograms));
+    return whenProgramsSettle(this.simulationPrograms());
   }
 
   /**
@@ -673,6 +679,11 @@ export abstract class FXEffect extends Group<FXEffectEventMap> {
         this.finishWarmUp();
       }, 0);
     });
+  }
+
+  /** The programs of the GPU simulation and the GPU sort of every emitter, built by sparcoon. */
+  private simulationPrograms(): FXLinkedProgram[] {
+    return this.emitters.flatMap((entry) => entry.emitter.simulationPrograms);
   }
 
   private finishWarmUp(): void {

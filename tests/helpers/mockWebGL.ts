@@ -505,6 +505,7 @@ export function mockRenderer(options: MockGLOptions = {}): MockRenderer {
       gl.calls.push({ name: "setRenderTarget", args: [target] });
       mock.renderTarget = target;
     },
+    compile: () => new Set(),
     compileAsync: () => Promise.resolve(),
   };
   const mock: MockRenderer = {

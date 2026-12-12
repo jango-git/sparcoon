@@ -238,10 +238,12 @@ Such a game leaves the first draw of each emitter to the first frame it has part
   programs are built, so add the effect to the scene before the call. From r158 it waits without
   stalling.
 - Without `KHR_parallel_shader_compile` a build cannot be waited for without stalling. `compile()`
-  then stalls once for each program sparcoon builds, and each of three's programs stalls on its
-  first draw.
+  then stalls once for each program sparcoon builds, in a timer callback of its own. On r157 each
+  of three's programs stalls on its first draw. From r158 `compile()` stalls for three's programs
+  the same way, and the first frame that draws the effect does not wait for the links.
 - Turn `renderer.debug.checkShaderErrors` off in production. With it on, three reads the logs of
-  every program it builds: on r157 while compiling, from r158 on its first draw.
+  every program it builds: on r157 while compiling, from r158 on its first draw, or in `compile()`
+  without `KHR_parallel_shader_compile`.
 - A program the driver rejects does not reject `compile()` or `simulationReady()`. The failure is
   logged and `getEmitter(name)?.simulationFailure` holds the driver's log. Without its simulation program the
   emitter spawns no particles, and without its sort program it draws them unsorted.
