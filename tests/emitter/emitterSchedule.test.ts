@@ -117,6 +117,72 @@ describe("FXEmitter.play", () => {
   });
 });
 
+describe("FXEmitter.play with a rate curve", () => {
+  it("multiplies the rate by the curve's mean over each tick", () => {
+    const emitter = plainEmitter();
+    try {
+      /* 16/s over 1 s, the multiplier rising from 0 to 1 over the first half and held after it:
+         the first 0.5 s tick averages 0.5 (16 * 0.5 * 0.5 = 4), the second 1 (16 * 0.5 = 8). */
+      emitter.play(16, {
+        duration: 1,
+        rateCurve: [
+          [0, 0],
+          [0.5, 1],
+        ],
+      });
+      tickEmitter(emitter, 0.5);
+      expect(emitter.particleCount).toBe(4);
+      tickEmitter(emitter, 0.5);
+      expect(emitter.particleCount).toBe(12);
+    } finally {
+      emitter.destroy();
+    }
+  });
+
+  it("holds the first and last multiplier outside the curve's points", () => {
+    const emitter = plainEmitter();
+    try {
+      /* Multiplier 0.5 until 0.25 of the 1 s duration, 2 from 0.75: a quarter at 0.5 (2), the
+         ramp between averaging 1.25 (10), the last quarter at 2 (8). */
+      emitter.play(16, {
+        duration: 1,
+        rateCurve: [
+          [0.25, 0.5],
+          [0.75, 2],
+        ],
+      });
+      tickEmitter(emitter, 0.25);
+      expect(emitter.particleCount).toBe(2);
+      tickEmitter(emitter, 0.5);
+      expect(emitter.particleCount).toBe(12);
+      tickEmitter(emitter, 0.25);
+      expect(emitter.particleCount).toBe(20);
+    } finally {
+      emitter.destroy();
+    }
+  });
+
+  it("rejects a curve on a play without end, and a curve out of order or negative", () => {
+    const emitter = plainEmitter();
+    try {
+      expect(() => emitter.play(8, { rateCurve: [[0, 1]] })).toThrow(/finite duration/);
+      expect(() =>
+        emitter.play(8, {
+          duration: 1,
+          rateCurve: [
+            [0.5, 1],
+            [0.25, 1],
+          ],
+        }),
+      ).toThrow(/position/);
+      expect(() => emitter.play(8, { duration: 1, rateCurve: [[0, -1]] })).toThrow(/multiplier/);
+      expect(() => emitter.play(8, { duration: 1, rateCurve: [] })).toThrow(/at least one/);
+    } finally {
+      emitter.destroy();
+    }
+  });
+});
+
 describe("FXEmitter.stop", () => {
   it("cancels one pending delayed burst by its handler, leaving the others", () => {
     const emitter = plainEmitter();

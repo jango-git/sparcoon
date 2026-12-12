@@ -4,6 +4,7 @@ import { assertValidNumber } from "../miscellaneous/asserts.js";
 import { FX_ZERO_VECTOR } from "../miscellaneous/math.js";
 import type { FXQualityLevel } from "../quality/FXQuality.js";
 import type { FXUniformValue } from "../render/FXExternalTexture.js";
+import type { FXRateCurve } from "./FXRateCurve.js";
 
 /**
  * Argument to {@link FXEmitter.applyValues}: values to scrub into uniform/binding slots by name.
@@ -217,6 +218,11 @@ export interface FXEmitterPlayOptions {
   /** Whether the quality level thins its rate (see {@link FXEmitter.play}), as for a burst
    *  ({@link FXEmitterBurstOptions.scaleByQuality}). default true */
   scaleByQuality: boolean;
+  /**
+   * How the rate changes over the play's `duration`, which must then be finite and above 0 (see
+   * {@link FXRateCurve}). default the rate throughout
+   */
+  rateCurve: FXRateCurve;
 }
 
 /**

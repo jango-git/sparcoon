@@ -59,7 +59,12 @@ import type {
   FXTransformChannel,
 } from "./FXEffectSpec.js";
 import { checkRuntimeVersion } from "./FXRuntimeVersion.Internal.js";
-import { assertPointAction, connectReaction, fireSpawnAction } from "./FXSpawnAction.js";
+import {
+  assertPointAction,
+  assertValidRateCurveOf,
+  connectReaction,
+  fireSpawnAction,
+} from "./FXSpawnAction.js";
 
 const VECTOR_COMPONENTS: readonly ["x", "y", "z", "w"] = ["x", "y", "z", "w"];
 const PARAMETER_UNIFORM_PREFIX = "u_param_";
@@ -339,6 +344,7 @@ export abstract class FXEffect extends Group<FXEffectEventMap> {
     );
     // Checked before anything is built: a throw past here would leave emitters registered in
     // the world with no effect to dispose them.
+    assertValidEventRateCurves(specification);
     const eventSources = reactionSources(specification, built);
     // The GPU behavior is offered only on WebGL2. FXEmitter decides whether GPU setup succeeds and
     // falls back to `behavior` if not.
@@ -1110,6 +1116,16 @@ function sortOptionsOf(emitterSpec: FXEffectEmitterSpec): FXEmitterSortOptions |
   return { fraction: 1 / emitterSpec.sortInterval };
 }
 
+/** Throws on a timeline event of `specification` whose rate curve is not valid (see
+ *  {@link assertValidRateCurveOf}). */
+function assertValidEventRateCurves(specification: FXEffectSpec): void {
+  for (const emitter of specification.emitters) {
+    for (const event of emitter.events) {
+      assertValidRateCurveOf(event, `FXEffect: emitter "${emitter.name}" event`);
+    }
+  }
+}
+
 /**
  * The indices of the emitters some reaction in `specification` listens to, of those `built` - built
  * on the CPU, the only simulation that sees its particles' births and deaths. Every reaction is
@@ -1143,6 +1159,7 @@ function reactionSources(
         );
       }
       assertPointAction(reaction, `FXEffect: emitter "${emitter.name}"`);
+      assertValidRateCurveOf(reaction, `FXEffect: emitter "${emitter.name}" reaction`);
       // A source is built on the CPU, so its slot is its JS behavior's.
       assertValidInheritCopies(
         reaction.copies ?? [],

@@ -698,6 +698,23 @@ describe("FXEffect reactions", () => {
     expect(effect.getEmitter("sparks")!.particleCount).toBe(4);
   });
 
+  it("refuses an event with a rate curve on a play without end before building anything", () => {
+    const world = newWorld();
+    expect(() =>
+      makeEffect(
+        world,
+        effectSpec({
+          emitters: [
+            emitterSpec("e", {
+              events: [{ kind: "play", time: 0, rate: 8, duration: 0, rateCurve: [[0, 1]] }],
+            }),
+          ],
+        }),
+      ),
+    ).toThrow(/duration above 0/);
+    expect(registeredObjectCount(world)).toBe(0);
+  });
+
   it("refuses a bad reaction before building anything", () => {
     const world = newWorld();
     expect(() => makeEffect(world, shellAndSparks({ source: 5, kind: "burst", count: 4 }))).toThrow(

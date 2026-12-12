@@ -116,6 +116,7 @@ export type {
 } from "./effect/FXEffectSpec.js";
 export type { FXSpawnAction } from "./effect/FXSpawnAction.js";
 export type { FXInheritCopies } from "./emitter/FXInheritance.js";
+export type { FXRateCurve } from "./emitter/FXRateCurve.js";
 
 // Type-only: the return type of `FXEffect.getEmitter`. Exported so an emitted module can name it in
 // a typed `getEmitter` override; the emitter cannot be constructed from the main surface (its

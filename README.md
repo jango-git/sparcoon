@@ -288,6 +288,14 @@ if (sparks) {
   sparks.burst(16, { origin: { position: [2, 1, 0] } }); // a burst from another point
   sparks.play(120); // particles per second
   sparks.play(8, { over: "distance" }); // particles per unit the emitter travels
+  // 200 per second, fading out to none over a second
+  sparks.play(200, {
+    duration: 1,
+    rateCurve: [
+      [0, 1],
+      [1, 0],
+    ],
+  });
   sparks.stop(); // with no argument, cancels all of the emitter's emission
   sparks.prewarm(2); // simulate 2 seconds ahead
 }
@@ -295,6 +303,9 @@ if (sparks) {
 
 - `origin` sets the birth point and velocity in world space. Its rotation and scale default to the
   emitter's.
+- `rateCurve` multiplies the rate over the play's duration, which must be finite and above 0. Each
+  point is a fraction of the duration from 0 to 1, in ascending order, and a multiplier of 0 or
+  more. The curve is linear between points and held beyond the first and last.
 - Below the `"high"` quality level a burst and a play are thinned (see [Quality](#quality)).
 
 ### Particle births and deaths

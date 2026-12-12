@@ -77,6 +77,7 @@ import { FXJSEmitterDriver } from "./FXJSEmitterDriver.Internal.js";
 import { type FXKernelResources, kernelResourcesOf } from "./FXKernelResources.Internal.js";
 import type { FXLinkedProgram } from "./FXLinkedProgram.Internal.js";
 import { FXParticleEventChannel } from "./FXParticleEventChannel.Internal.js";
+import { assertValidRateCurve, type FXRateCurve, meanRateMultiplier } from "./FXRateCurve.js";
 import {
   FXSimulationFrame,
   type FXSortEye,
@@ -588,6 +589,9 @@ export class FXEmitter extends Object3D {
    *
    * Below the `"high"` quality level the rate is thinned to that level's share, as a burst's count
    * is (see {@link burst}), from tick to tick: a level set while it plays changes it at once.
+   *
+   * With `options.rateCurve` the rate is multiplied by the curve at the point of the duration the
+   * play has reached, averaged over each tick.
    * @returns Handler for {@link stop} to cancel.
    */
   public play(rate: number, options: Partial<FXEmitterPlayOptions> = {}): number {
@@ -610,6 +614,10 @@ export class FXEmitter extends Object3D {
       }
       this.assertValidOrigin(options.origin, "FXEmitter.play.options.origin");
     }
+    const duration = options.duration ?? Infinity;
+    if (options.rateCurve !== undefined) {
+      assertValidRateCurve(options.rateCurve, duration, "FXEmitter.play.options");
+    }
     this.assertCanSpawn("FXEmitter.play");
     if (this.destroyed) {
       return DEAD_HANDLER;
@@ -620,7 +628,8 @@ export class FXEmitter extends Object3D {
       handler,
       rate,
       over,
-      duration: options.duration ?? Infinity,
+      duration,
+      rateCurve: options.rateCurve,
       elapsed: 0,
       accumulator: 0,
       delay: options.delay ?? 0,
@@ -1079,7 +1088,8 @@ export class FXEmitter extends Object3D {
       }
       const { previousElapsed, emitDeltaTime, expired } = clock;
       const carried = play.accumulator;
-      const rate = play.scaled ? play.rate * this.spawnScale() : play.rate;
+      const rate =
+        playRateOver(play, previousElapsed, emitDeltaTime) * (play.scaled ? this.spawnScale() : 1);
       const gained = rate * (play.over === "distance" ? speed * emitDeltaTime : emitDeltaTime);
       play.accumulator += gained;
       const particlesToSpawn = Math.floor(play.accumulator);
@@ -1364,12 +1374,23 @@ interface FXActivePlay {
   readonly rate: number;
   readonly over: FXEmissionBasis;
   readonly duration: number;
+  readonly rateCurve: FXRateCurve | undefined;
   elapsed: number;
   accumulator: number;
   delay: number;
   readonly origin: FXBirthOrigin | undefined;
   /** Whether the quality level thins its rate (`FXEmitterPlayOptions.scaleByQuality`). */
   readonly scaled: boolean;
+}
+
+/** The mean rate of `play` over the `emitDeltaTime` seconds of it that follow `previousElapsed`. */
+function playRateOver(play: FXActivePlay, previousElapsed: number, emitDeltaTime: number): number {
+  if (play.rateCurve === undefined) {
+    return play.rate;
+  }
+  const from = previousElapsed / play.duration;
+  const to = (previousElapsed + emitDeltaTime) / play.duration;
+  return play.rate * meanRateMultiplier(play.rateCurve, from, to);
 }
 
 /** One tick of a play's clock (see {@link advancePlayClock}), reused for every play. */

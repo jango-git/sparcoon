@@ -10,13 +10,15 @@ import {
   type FXInheritCopies,
   inheritFrom,
 } from "../emitter/FXInheritance.js";
+import { assertValidRateCurve, type FXRateCurve } from "../emitter/FXRateCurve.js";
 import type { FXSlotLayout } from "../instancedParticle/FXParticleSlot.js";
 
 /**
  * What makes an emitter spawn, whatever triggers it - a timeline event at a time, or a reaction to
  * the births or deaths of another emitter's particles: `count` particles at once, or `rate`
  * particles per second - or per world unit the emitter travels, `over: "distance"` (a timeline
- * event only) - for `duration` seconds (`0` = without end, a timeline event only).
+ * event only) - for `duration` seconds (`0` = without end, a timeline event only), its rate changing
+ * over a finite duration as `rateCurve` says (see `FXRateCurve`).
  */
 export type FXSpawnAction =
   | { readonly kind: "burst"; readonly count: number }
@@ -26,6 +28,8 @@ export type FXSpawnAction =
       readonly duration: number;
       /** default "time" */
       readonly over?: FXEmissionBasis;
+      /** Only with a `duration` above 0. default the rate throughout */
+      readonly rateCurve?: FXRateCurve;
     };
 
 /** What a {@link FXSpawnAction} is fired on - an emitter, or anything spawning through one. */
@@ -65,10 +69,28 @@ export function fireSpawnAction(
   } else if (action.rate > 0) {
     target.play(action.rate, {
       ...options,
-      ...(action.duration > 0 ? { duration: action.duration } : {}),
+      duration: playDurationOf(action),
       ...(action.over === undefined ? {} : { over: action.over }),
+      ...(action.rateCurve === undefined ? {} : { rateCurve: action.rateCurve }),
     });
   }
+}
+
+/**
+ * Throws when `action` carries a rate curve that its play cannot follow: one that is no
+ * `FXRateCurve`, or one on a play without end. Checked before the action is fired, since
+ * {@link fireSpawnAction} runs in a frame loop.
+ */
+export function assertValidRateCurveOf(action: FXSpawnAction, subject: string): void {
+  if (action.kind !== "play" || action.rateCurve === undefined) {
+    return;
+  }
+  assertValidRateCurve(action.rateCurve, playDurationOf(action), subject);
+}
+
+/** How long the play of `action` lasts in seconds, `Infinity` for a play without end. */
+function playDurationOf(action: Extract<FXSpawnAction, { readonly kind: "play" }>): number {
+  return action.duration > 0 ? action.duration : Infinity;
 }
 
 /**
@@ -80,7 +102,7 @@ export function assertPointAction(action: FXSpawnAction, subject: string): void 
   if (action.kind !== "play") {
     return;
   }
-  if (!(action.duration > 0)) {
+  if (playDurationOf(action) === Infinity) {
     throw new Error(`${subject}: a play fired from a point needs a finite duration`);
   }
   if (action.over === "distance") {
@@ -95,7 +117,8 @@ export function assertPointAction(action: FXSpawnAction, subject: string): void 
  * the call: a source or target rebuilt with another one is connected afresh.
  * @returns Disconnects the two.
  * @throws When `action` is a play without end: one per event would pile up without bound. When
- *   `copies` do not fit the two layouts (see {@link assertValidInheritCopies}).
+ *   its rate curve is not valid (see {@link assertValidRateCurveOf}). When `copies` do not fit the
+ *   two layouts (see {@link assertValidInheritCopies}).
  */
 export function connectReaction(
   source: FXParticleEventSource,
@@ -105,6 +128,7 @@ export function connectReaction(
   copies: FXInheritCopies = [],
 ): () => void {
   assertPointAction(action, "connectReaction");
+  assertValidRateCurveOf(action, "connectReaction");
   const defaults = Float32Array.from(target.inheritDefaults);
   assertValidInheritCopies(
     copies,

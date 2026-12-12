@@ -7,6 +7,11 @@ on the minor it was built for - after such an update, re-export every effect.
 
 ## Unreleased
 
+### Added
+
+- A play's rate can follow a curve over its duration, set by `rateCurve` in `FXEmitter.play`
+  options and in the exported events and reactions.
+
 ### Changed
 
 - On three r158 and later without `KHR_parallel_shader_compile`, `compile()` also waits for the
