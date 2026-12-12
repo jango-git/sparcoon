@@ -154,20 +154,12 @@ const RECORDED_ONLY = [
   "transformFeedbackVaryings",
   "deleteProgram",
   "deleteVertexArray",
-  "bindVertexArray",
-  "bindBuffer",
   "bufferData",
-  "vertexAttribPointer",
   "enableVertexAttribArray",
-  "bindBufferBase",
-  "bindBufferRange",
   "copyBufferSubData",
   "bufferSubData",
   "enable",
   "disable",
-  "beginTransformFeedback",
-  "endTransformFeedback",
-  "drawArrays",
   "pixelStorei",
   "texParameteri",
   "texImage2D",
@@ -230,6 +222,13 @@ export function mockWebGL(options: MockGLOptions = {}): MockGL {
   };
   let nextId = 1;
   let contextLost = false;
+  // The binding state a transform-feedback draw is checked against: each target's buffer, the
+  // buffers each vertex array's inputs read, and the buffer feedback writes.
+  const boundBuffers = new Map<unknown, unknown>();
+  const vertexArrayInputs = new Map<unknown, Set<unknown>>();
+  let vertexArray: unknown = null;
+  let feedbackBuffer: unknown = null;
+  let feedbackActive = false;
   const linkedPrograms = new Set<unknown>();
   const builtPrograms = new Set<unknown>();
 
@@ -368,6 +367,62 @@ export function mockWebGL(options: MockGLOptions = {}): MockGL {
       const location = handle();
       uniformNames.set(location, name);
       return location;
+    },
+    bindBuffer: (...args: unknown[]) => {
+      record("bindBuffer", args);
+      boundBuffers.set(args[0], args[1]);
+    },
+    bindVertexArray: (...args: unknown[]) => {
+      record("bindVertexArray", args);
+      vertexArray = args[0];
+    },
+    vertexAttribPointer: (...args: unknown[]) => {
+      record("vertexAttribPointer", args);
+      if (vertexArray !== null) {
+        const inputs = vertexArrayInputs.get(vertexArray) ?? new Set();
+        inputs.add(boundBuffers.get(CONSTANTS.ARRAY_BUFFER));
+        vertexArrayInputs.set(vertexArray, inputs);
+      }
+    },
+    bindBufferBase: (...args: unknown[]) => {
+      record("bindBufferBase", args);
+      if (args[0] === CONSTANTS.TRANSFORM_FEEDBACK_BUFFER) {
+        feedbackBuffer = args[2];
+      }
+    },
+    bindBufferRange: (...args: unknown[]) => {
+      record("bindBufferRange", args);
+      if (args[0] === CONSTANTS.TRANSFORM_FEEDBACK_BUFFER) {
+        feedbackBuffer = args[2];
+      }
+    },
+    beginTransformFeedback: (...args: unknown[]) => {
+      record("beginTransformFeedback", args);
+      feedbackActive = true;
+    },
+    endTransformFeedback: (...args: unknown[]) => {
+      record("endTransformFeedback", args);
+      feedbackActive = false;
+    },
+    /**
+     * Throws where WebGL fails a draw with INVALID_OPERATION: transform feedback writes a buffer
+     * that is also bound to another target or read by the bound vertex array.
+     */
+    drawArrays: (...args: unknown[]) => {
+      record("drawArrays", args);
+      if (!feedbackActive || feedbackBuffer === null) {
+        return;
+      }
+      for (const [target, buffer] of boundBuffers) {
+        if (buffer === feedbackBuffer) {
+          throw new Error(
+            `INVALID_OPERATION: the feedback buffer is also bound to target ${String(target)}`,
+          );
+        }
+      }
+      if (vertexArrayInputs.get(vertexArray)?.has(feedbackBuffer) === true) {
+        throw new Error("INVALID_OPERATION: the feedback buffer is also a vertex input");
+      }
     },
     uniform1i: (...args: unknown[]) => {
       record("uniform1i", args);

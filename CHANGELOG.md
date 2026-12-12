@@ -5,6 +5,15 @@ Every notable change to sparcoon, as it affects a game playing effects exported 
 major is 0, a minor release may change what an exported effect is made of, and an effect plays only
 on the minor it was built for - after such an update, re-export every effect.
 
+## Unreleased
+
+### Fixed
+
+- Since 0.27.2 an emitter simulated on the GPU could log GL_INVALID_OPERATION and skip a step of
+  its simulation, or lose births, when it ran a second pass before the next render: a burst at
+  another pose, such as one of `FXEffect.spawnAt`, or two `FXWorld.update` calls between renders.
+  Whether an emitter was hit depended on the order the render drew the scene in.
+
 ## 0.27.3 - 2026-12-11
 
 ### Changed

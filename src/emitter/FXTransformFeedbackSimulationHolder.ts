@@ -342,9 +342,15 @@ export class FXTransformFeedbackSimulationHolder {
     return true;
   }
 
-  /** Runs the bound program over vertices `[first, first + count)` into the bound feedback buffer. */
+  /**
+   * Runs the bound program over vertices `[first, first + count)` into the bound feedback buffer.
+   * The array-buffer binding is released first: WebGL fails the draw while the feedback buffer is
+   * bound to any other target, and a render leaves there the last attribute buffer it read, which
+   * may be either half of the ring or a probe.
+   */
   private capture(first: number, count: number): void {
     const gl = this.gl;
+    gl.bindBuffer(gl.ARRAY_BUFFER, null);
     gl.enable(gl.RASTERIZER_DISCARD);
     gl.beginTransformFeedback(gl.POINTS);
     gl.drawArrays(gl.POINTS, first, count);

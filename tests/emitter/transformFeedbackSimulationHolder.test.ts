@@ -521,6 +521,45 @@ describe("FXTransformFeedbackSimulationHolder", () => {
     }
   });
 
+  it("runs every pass whichever half a render left bound as the array buffer", () => {
+    const mock = mockRenderer();
+    const gl = mock.gl.context;
+    const holder = new FXTransformFeedbackSimulationHolder(mock.renderer, minimalArtifact(), poses);
+    const mesh = meshFor(mock, holder);
+    const probe = gl.createBuffer();
+    const passes = [
+      (): void => {
+        holder.tick(
+          mesh,
+          1 / 60,
+          { start: 0, count: 1 },
+          IDENTITY_EMITTER_TRANSFORM,
+          NOTHING_INHERITED,
+        );
+      },
+      (): void => {
+        holder.spawn(mesh, { start: 1, count: 2 }, IDENTITY_EMITTER_TRANSFORM, NOTHING_INHERITED);
+      },
+      (): void => {
+        holder.seedProbe(mesh, probe, IDENTITY_EMITTER_TRANSFORM, NOTHING_INHERITED);
+      },
+    ];
+    try {
+      for (let round = 0; round < 3; round += 1) {
+        for (const pass of passes) {
+          for (const left of [mesh.readBuffer(), mesh.writeBuffer(), probe]) {
+            gl.bindBuffer(gl.ARRAY_BUFFER, left);
+            expect(pass).not.toThrow();
+          }
+        }
+      }
+    } finally {
+      gl.deleteBuffer(probe);
+      mesh.destroy(false);
+      holder.destroy();
+    }
+  });
+
   it("uploads a uniform only when the program holds another value, whichever holder set it", () => {
     const mock = mockRenderer();
     const first = new FXTransformFeedbackSimulationHolder(mock.renderer, minimalArtifact(), poses);
