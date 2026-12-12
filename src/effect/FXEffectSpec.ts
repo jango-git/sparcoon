@@ -5,7 +5,7 @@ import type {
   FXParticleKernelArtifact,
   FXRenderArtifactsByGLSLTier,
 } from "../artifact/FXArtifact.js";
-import type { FXParticleEventKind, FXSpawnOrigin } from "../emitter/FXEmitter.Internal.js";
+import type { FXParticleEventType, FXSpawnOrigin } from "../emitter/FXEmitter.Internal.js";
 import type { FXInheritCopies } from "../emitter/FXInheritance.js";
 import type { FXQualityLevel } from "../quality/FXQuality.js";
 import type { FXStripKind, FXStripOptions } from "../strip/FXStripOptions.js";
@@ -61,15 +61,16 @@ export interface FXTransformTrack {
 export type FXEffectEvent = FXSpawnAction & { readonly time: number };
 
 /**
- * A reaction: a spawn action fired at every birth or death of the `source` emitter's particles,
- * from where the particle was born or died (see `FXEmitter.onParticleEvent`). A play here has a
+ * A reaction: a spawn action fired at every birth, death or signal of the `source` emitter's
+ * particles, from where the particle was then (see `FXEmitter.onParticleEvent`). A play here has a
  * finite duration.
  */
 export type FXEffectReaction = FXSpawnAction & {
   /** The index of the source in {@link FXEffectSpec.emitters}. */
   readonly source: number;
-  /** Which of the source's particle events fires it. default "death" */
-  readonly on?: FXParticleEventKind;
+  /** Which of the source's particle events fires it, a signal by its name in the source's
+   *  `behavior.signals`. default "death" */
+  readonly on?: FXParticleEventType;
   /** What its births inherit of the source's particle (see `FXInheritCopies`); omitted when
    *  nothing. */
   readonly copies?: FXInheritCopies;

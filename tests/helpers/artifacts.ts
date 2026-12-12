@@ -18,6 +18,7 @@ import {
   FX_LIFETIME,
   FX_POSITION_X,
 } from "../../src/coreLayout";
+import { coreOffsets, particleSlotLayout } from "../../src/instancedParticle/FXParticleSlot";
 import type { GLTypeInfo } from "../../src/instancedParticle/glTypeInfo";
 import type { FXParticleLayout } from "../../src/render/FXArtifactMaterial.Internal";
 import type { FieldBuffers, FieldUpdate } from "./slots";
@@ -289,6 +290,34 @@ export function killingBehavior(lifetime: number, killX: number, speed = 2): FXB
       }
     }
   });
+}
+
+/**
+ * {@link placingBehavior} raising two signals: `"cross"` in the update that moves a particle past
+ * `crossX`, and `"every"` in every update of a live particle.
+ */
+export function signalingBehavior(lifetime: number, crossX: number, speed = 2): FXBehaviorArtifact {
+  const base = placingBehavior(lifetime, [], speed);
+  const slot = particleSlotLayout(base.buffers);
+  const { position, lifecycle } = coreOffsets(slot);
+  return {
+    ...base,
+    signals: ["cross", "every"],
+    update(slots, count, deltaTime, seed, bindings, emitter, quality, signal): void {
+      base.update(slots, count, deltaTime, seed, bindings, emitter, quality);
+      for (let index = 0; index < count; index++) {
+        const start = index * slot.stride;
+        if (slots[start + lifecycle + FX_AGE] >= slots[start + lifecycle + FX_LIFETIME]) {
+          continue;
+        }
+        const x = slots[start + position + FX_POSITION_X];
+        if (x >= crossX - 1e-6 && x - speed * deltaTime < crossX - 1e-6) {
+          signal?.(index, 0);
+        }
+        signal?.(index, 1);
+      }
+    },
+  };
 }
 
 /**

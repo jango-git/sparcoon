@@ -15,9 +15,18 @@ import {
 } from "../../src/coreLayout";
 import { connectReaction, fireSpawnAction } from "../../src/effect/FXSpawnAction";
 import { FXEmitter } from "../../src/emitter/FXEmitter";
-import type { FXParticleEvent, FXParticleEventKind } from "../../src/emitter/FXEmitter.Internal";
+import type {
+  FXParticleEvent,
+  FXParticleEventKind,
+  FXParticleEventType,
+} from "../../src/emitter/FXEmitter.Internal";
 import { FXWorld } from "../../src/world/FXWorld";
-import { killingBehavior, placingBehavior, unlitArtifact } from "../helpers/artifacts";
+import {
+  killingBehavior,
+  placingBehavior,
+  signalingBehavior,
+  unlitArtifact,
+} from "../helpers/artifacts";
 import { landBirths } from "../helpers/internals";
 import { fieldBehavior } from "../helpers/slots";
 
@@ -43,10 +52,10 @@ function emitterIn(world: FXWorld, behavior: FXBehaviorArtifact, capacity = 16):
   );
 }
 
-/** Copies each `kind` event out of the reused object the listener receives. */
-function collectEvents(emitter: FXEmitter, kind: FXParticleEventKind): FXParticleEvent[] {
+/** Copies each `type` event out of the reused object the listener receives. */
+function collectEvents(emitter: FXEmitter, type: FXParticleEventType): FXParticleEvent[] {
   const events: FXParticleEvent[] = [];
-  emitter.onParticleEvent(kind, (event) => {
+  emitter.onParticleEvent(type, (event) => {
     events.push({
       position: [...event.position],
       velocity: [...event.velocity],
@@ -538,6 +547,78 @@ describe('FXEmitter.onParticleEvent("birth")', () => {
     expect(() => emitter.onParticleEvent("spawn" as FXParticleEventKind, () => undefined)).toThrow(
       /expected one of birth, death/,
     );
+  });
+});
+
+describe("FXEmitter.onParticleEvent({ signal })", () => {
+  it("reports a signal in the update that raised it, where the particle was and how it moved", () => {
+    const world = newWorld();
+    const emitter = emitterIn(world, signalingBehavior(10, 0.3));
+    const crossings = collectEvents(emitter, { signal: "cross" });
+    emitter.burst(1);
+    world.update(0.1); // born at x 0
+    world.update(0.1); // x 0.2
+    expect(crossings).toEqual([]);
+    world.update(0.1); // x 0.4: past 0.3
+    expect(crossings).toHaveLength(1);
+    expect(crossings[0].position[0]).toBeCloseTo(0.4, 5);
+    expect(crossings[0].velocity[0]).toBeCloseTo(2, 4);
+    world.update(0.1);
+    expect(crossings).toHaveLength(1);
+  });
+
+  it("reports a signal once per update while it is raised, and only the one listened to", () => {
+    const world = newWorld();
+    const emitter = emitterIn(world, signalingBehavior(0.25, 100));
+    const every = collectEvents(emitter, { signal: "every" });
+    emitter.burst(2);
+    world.update(0.1); // born: not updated yet
+    expect(every).toHaveLength(0);
+    world.update(0.1);
+    world.update(0.1);
+    expect(every).toHaveLength(4);
+    world.update(0.1); // updated once more, then dies of age
+    world.update(0.1);
+    expect(every).toHaveLength(6);
+  });
+
+  it("hands out a tick's signals before its deaths", () => {
+    const world = newWorld();
+    const emitter = emitterIn(world, signalingBehavior(0.15, 100));
+    const order: string[] = [];
+    emitter.onParticleEvent("death", () => order.push("death"));
+    emitter.onParticleEvent({ signal: "every" }, () => order.push("every"));
+    emitter.burst(1);
+    world.update(0.1);
+    world.update(0.1);
+    world.update(0.1);
+    expect(order).toEqual(["every", "every", "death"]);
+  });
+
+  it("bursts a reaction's target from where the particle raised the signal", () => {
+    const world = newWorld();
+    const poses: FXEmitterTransform[] = [];
+    const target = emitterIn(world, placingBehavior(10, poses));
+    const source = emitterIn(world, signalingBehavior(10, 0.3));
+    connectReaction(source, { signal: "cross" }, target, { kind: "burst", count: 2 });
+    source.burst(1);
+    for (let tick = 0; tick < 4; tick++) {
+      world.update(0.1);
+    }
+    expect(target.particleCount).toBe(2);
+    expect(poses[0].worldMatrix[12]).toBeCloseTo(0.4, 5);
+  });
+
+  it("lists its behavior's signals, and refuses one it does not raise", () => {
+    const world = newWorld();
+    const emitter = emitterIn(world, signalingBehavior(1, 0));
+    expect(emitter.particleSignals).toEqual(["cross", "every"]);
+    expect(() => emitter.onParticleEvent({ signal: "hit" }, () => undefined)).toThrow(
+      /raises no signal "hit". It raises "cross", "every"/,
+    );
+    expect(() =>
+      emitterIn(world, placingBehavior(1)).onParticleEvent({ signal: "hit" }, () => undefined),
+    ).toThrow(/raises no signal "hit"$/);
   });
 });
 

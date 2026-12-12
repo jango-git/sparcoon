@@ -316,6 +316,10 @@ export interface FXKernelResourceNames {
 export type FXKernelResourceField =
   "meshSurfaces" | "objectSurfaces" | "skinnedSurfaces" | "volumes";
 
+/** Receives a signal a particle raised in an update: the particle's slot index and the signal's
+ *  index in {@link FXBehaviorArtifact.signals}. */
+export type FXSignalReporter = (slot: number, signal: number) => void;
+
 /**
  * Behavior half of an emitted effect: authored spawn/update functions mutating the particle slots,
  * plus the slot's layout and live bindings. Its math helpers come from `sparcoon/helpers`.
@@ -335,6 +339,11 @@ export interface FXBehaviorArtifact extends FXKernelResourceNames {
   /** What its newborns take from a dying particle; absent when nothing (`stride` 0). The emitter's
    *  GPU kernel, when it has one, reads the same layout. */
   readonly inherit?: FXInheritLayout;
+  /**
+   * The names of the signals its `update` raises, a signal's index in this list being the number
+   * `update` hands its `signal` reporter. Absent when it raises none.
+   */
+  readonly signals?: readonly string[];
 
   /** Seeds newborns `[start, start+count)` of `slots` (every slot back to back, see {@link buffers}).
    *  Optional (an update-only, non-particle host). A newborn's `age` is already seeded: born that
@@ -368,6 +377,9 @@ export interface FXBehaviorArtifact extends FXKernelResourceNames {
    * and repeat from run to run.
    *
    * `quality` is the level it simulates at, as `FXDrawInputs.quality`.
+   *
+   * `signal`, when given, is called once for every signal of {@link signals} a live particle raises
+   * in this update, after that particle's update is written.
    */
   update(
     slots: Float32Array,
@@ -377,6 +389,7 @@ export interface FXBehaviorArtifact extends FXKernelResourceNames {
     bindings: Record<string, FXValueSlot<number | Float32Array>>,
     emitter: FXEmitterTransform,
     quality: number,
+    signal?: FXSignalReporter,
   ): void;
 }
 

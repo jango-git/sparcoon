@@ -20,6 +20,7 @@ export type {
   FXRenderArtifact,
   FXRenderProgram,
   FXShaderStageSource,
+  FXSignalReporter,
   FXSimulationSpace,
   FXSurfaceReads,
   FXUniformInit,
@@ -129,6 +130,8 @@ export type {
   FXParticleEvent,
   FXParticleEventKind,
   FXParticleEventListener,
+  FXParticleEventType,
+  FXParticleSignal,
   FXSpawnOrigin,
 } from "./emitter/FXEmitter.Internal.js";
 export type { FXEmitter } from "./emitter/FXEmitter.js";

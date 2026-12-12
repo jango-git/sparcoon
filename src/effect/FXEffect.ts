@@ -19,7 +19,7 @@ import type {
 import { ownValue } from "../artifact/FXValueSlots.Internal.js";
 import type { FXEmitterSortOptions } from "../emitter/FXEmitter.Internal.js";
 import {
-  asParticleEventKind,
+  asParticleEventType,
   assertValidSpawnPose,
   moveToSpawnPose,
 } from "../emitter/FXEmitter.Internal.js";
@@ -1128,10 +1128,11 @@ function assertValidEventRateCurves(specification: FXEffectSpec): void {
 
 /**
  * The indices of the emitters some reaction in `specification` listens to, of those `built` - built
- * on the CPU, the only simulation that sees its particles' births and deaths. Every reaction is
- * checked, built or not.
+ * on the CPU, the only simulation that sees its particles' events. Every reaction is checked, built
+ * or not.
  * @throws On a reaction naming an emitter the effect does not have, one naming no particle event,
- *   one that cannot be fired from a point (see {@link assertPointAction}), or one whose
+ *   one on a signal its source does not raise, one that cannot be fired from a point (see {@link assertPointAction}), one whose rate curve
+ *   is not valid (see {@link assertValidRateCurveOf}), or one whose
  *   copies do not fit its source's slot and its emitter's inherit layout (see
  *   {@link assertValidInheritCopies}).
  */
@@ -1152,10 +1153,18 @@ function reactionSources(
             "which does not exist",
         );
       }
-      if (reaction.on !== undefined && asParticleEventKind(reaction.on) === undefined) {
+      const on = reaction.on === undefined ? "death" : asParticleEventType(reaction.on);
+      if (on === undefined) {
         throw new Error(
-          `FXEffect: emitter "${emitter.name}" reacts on ${reaction.on}, which is no ` +
+          `FXEffect: emitter "${emitter.name}" reacts on ${JSON.stringify(reaction.on)}, which is no ` +
             "particle event",
+        );
+      }
+      const sourceSignals = specification.emitters[reaction.source].behavior.signals ?? [];
+      if (typeof on !== "string" && !sourceSignals.includes(on.signal)) {
+        throw new Error(
+          `FXEffect: emitter "${emitter.name}" reacts on signal "${on.signal}", which emitter ` +
+            `#${String(reaction.source)} does not raise`,
         );
       }
       assertPointAction(reaction, `FXEffect: emitter "${emitter.name}"`);

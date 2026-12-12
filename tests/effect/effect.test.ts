@@ -734,6 +734,18 @@ describe("FXEffect reactions", () => {
         }),
       ),
     ).toThrow(/no particle event/);
+    expect(() =>
+      makeEffect(
+        world,
+        shellAndSparks({ source: 0, on: { signal: "hit" }, kind: "burst", count: 4 }),
+      ),
+    ).toThrow(/signal "hit", which emitter #0 does not raise/);
+    expect(() =>
+      makeEffect(
+        world,
+        shellAndSparks({ source: 0, kind: "play", rate: 4, duration: 1, rateCurve: [[2, 1]] }),
+      ),
+    ).toThrow(/position/);
     // Sparks inherit nothing, so no copy fits them.
     expect(() =>
       makeEffect(world, shellAndSparks({ source: 0, kind: "burst", count: 4, copies: [0, 0, 1] })),

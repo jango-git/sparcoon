@@ -7,7 +7,7 @@ import type { FXSimulationFrame } from "./FXSimulationFrame.Internal.js";
 const HEADER_STRIDE = 6;
 
 /**
- * @internal One kind of particle event of an emitter (births or deaths): its listeners, and the
+ * @internal One particle event of an emitter (births, deaths or one signal): its listeners, and the
  * events its ticks found, held until the whole world ticked and then handed to them. Each event
  * keeps its world-space velocity and position and a copy of its whole slot, taken while the driver
  * reports it - a later birth in the same tick may claim the slot, and a later tick move the

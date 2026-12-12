@@ -18,6 +18,8 @@ export type {
   FXParticleEvent,
   FXParticleEventKind,
   FXParticleEventListener,
+  FXParticleEventType,
+  FXParticleSignal,
   FXSpawnOrigin,
 } from "../emitter/FXEmitter.Internal.js";
 export { FXEmitter } from "../emitter/FXEmitter.js";
@@ -55,7 +57,11 @@ export { FXMeshMaterial } from "../render/FXMeshMaterial.js";
 export { asEmissionBasis, FX_EMISSION_BASES } from "../emitter/FXEmitter.Internal.js";
 
 // Which particle events a reaction can fire on, for the editor's inspector, loader and agent.
-export { asParticleEventKind, FX_PARTICLE_EVENT_KINDS } from "../emitter/FXEmitter.Internal.js";
+export {
+  asParticleEventKind,
+  asParticleEventType,
+  FX_PARTICLE_EVENT_KINDS,
+} from "../emitter/FXEmitter.Internal.js";
 
 // Shared keyframe/transform sampling: the editor bakes keyframes and the runtime samples them, so
 // both sides must sample identically - a frozen contract, never a one-sided edit.

@@ -51,9 +51,12 @@ export interface FXEmitterDriver {
   /** Whether this driver's artifact can seed births at all (false = update-only). */
   readonly canSpawn: boolean;
 
-  /** Whether this driver can report its particles' births and deaths ({@link watch}) - only a CPU
-   *  simulation sees them; the GPU one would need a readback. */
+  /** Whether this driver can report its particles' births, deaths and signals ({@link watch},
+   *  {@link watchSignal}) - only a CPU simulation sees them; the GPU one would need a readback. */
   readonly reportsEvents: boolean;
+  /** The names of the signals its behavior raises, by index (`FXBehaviorArtifact.signals`). Empty
+   *  when it does not {@link reportsEvents | report events}. */
+  readonly signals: readonly string[];
   /** The raw WebGL programs it runs itself, building or built: none for a CPU simulation. */
   readonly programs: readonly FXLinkedProgram[];
 
@@ -86,6 +89,13 @@ export interface FXEmitterDriver {
    *   it was seeded from.
    */
   watch(kind: FXParticleEventKind, sink: FXParticleEventSink | undefined): void;
+  /**
+   * Starts (`sink`) or stops (`undefined`) reporting the signal at `index` of {@link signals},
+   * during {@link beginTick}, once per particle that raised it in the tick's update, with its slot
+   * after that update and its velocity over the tick. Throws when {@link reportsEvents} is false
+   * and `sink` is given.
+   */
+  watchSignal(index: number, sink: FXParticleEventSink | undefined): void;
   /** The quality level its simulation runs at from its next call on (see `FXDrawInputs.quality`). */
   setQuality(quality: number): void;
   /** Runs before this tick's scheduled bursts/plays: JS updates every existing slot, then ages

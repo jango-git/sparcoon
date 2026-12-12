@@ -140,9 +140,19 @@ export class FXGPUEmitterDriver implements FXEmitterDriver {
       : [this.simulation.program, this.order.program];
   }
 
+  public get signals(): readonly string[] {
+    return [];
+  }
+
   public watch(kind: FXParticleEventKind, sink: FXParticleEventSink | undefined): void {
     if (sink !== undefined) {
       throw new Error(`FXEmitter: a GPU-driven emitter cannot report its particles' ${kind}s`);
+    }
+  }
+
+  public watchSignal(index: number, sink: FXParticleEventSink | undefined): void {
+    if (sink !== undefined) {
+      throw new Error("FXEmitter: a GPU-driven emitter cannot report its particles' signals");
     }
   }
 

@@ -48,6 +48,7 @@ import { FXSimulationHolder } from "./FXSimulationHolder.js";
  */
 export class FXJSEmitterDriver implements FXEmitterDriver {
   public readonly mesh: FXInstancedParticle;
+  public readonly signals: readonly string[];
 
   private readonly simulation: FXSimulationHolder;
   // The current render's layout over the slot (the behavior's, fixed for the driver's life).
@@ -60,12 +61,15 @@ export class FXJSEmitterDriver implements FXEmitterDriver {
   // The first overflow of this emitter's ring is reported once, in development builds.
   private warnedAboutOverflow = false;
 
-  // Event reporting (watch): where births and deaths go. For deaths also every slot's position
-  // before this tick's update (a death's velocity is how far it moved since), and the tick's delta
-  // it is divided by. The snapshot is allocated on the first death watch and only taken while one
-  // is set.
+  // Event reporting (watch, watchSignal): where births, deaths and each signal go. For deaths and
+  // signals also every slot's position before this tick's update (their velocity is how far the
+  // particle moved since), and the tick's delta it is divided by. The snapshot is allocated on the
+  // first such watch and only taken while one is set.
   private birthSink: FXParticleEventSink | undefined;
   private deathSink: FXParticleEventSink | undefined;
+  private readonly signalSinks: (FXParticleEventSink | undefined)[];
+  // How many signal sinks are set, so a tick without any hands the update no reporter.
+  private watchedSignals = 0;
   private positionsBeforeUpdate = new Float32Array(0);
   private tickDeltaTime = 0;
 
@@ -77,6 +81,8 @@ export class FXJSEmitterDriver implements FXEmitterDriver {
     poses: FXObjectPoseRegistry,
   ) {
     this.simulation = new FXSimulationHolder(behavior, poses, resources);
+    this.signals = behavior.signals ?? [];
+    this.signalSinks = this.signals.map(() => undefined);
     const parts = particleMeshParts(this.simulation.slot, draw);
     this.currentLayout = parts.layout;
     this.mesh = new FXInstancedParticle(
@@ -126,9 +132,20 @@ export class FXJSEmitterDriver implements FXEmitterDriver {
       return;
     }
     this.deathSink = sink;
-    const size = this.mesh.instanceCapacity * FX_CORE_POSITION_STRIDE;
-    if (sink !== undefined && this.positionsBeforeUpdate.length !== size) {
-      this.positionsBeforeUpdate = new Float32Array(size);
+    if (sink !== undefined) {
+      this.allocatePositionsBeforeUpdate();
+    }
+  }
+
+  public watchSignal(index: number, sink: FXParticleEventSink | undefined): void {
+    if (index < 0 || index >= this.signalSinks.length) {
+      throw new RangeError(`FXJSEmitterDriver.watchSignal: no signal #${String(index)}`);
+    }
+    const watched = this.signalSinks[index] !== undefined;
+    this.signalSinks[index] = sink;
+    this.watchedSignals += (sink !== undefined ? 1 : 0) - (watched ? 1 : 0);
+    if (sink !== undefined) {
+      this.allocatePositionsBeforeUpdate();
     }
   }
 
@@ -191,6 +208,8 @@ export class FXJSEmitterDriver implements FXEmitterDriver {
     if (this.deathSink !== undefined) {
       // Before the update, so a kill in it still counts as a death.
       this.mesh.captureLiveness();
+    }
+    if (this.deathSink !== undefined || this.watchedSignals > 0) {
       const { stride } = this.mesh.slot;
       const before = this.positionsBeforeUpdate;
       for (let slot = 0; slot < slotCount; slot++) {
@@ -205,7 +224,13 @@ export class FXJSEmitterDriver implements FXEmitterDriver {
     // Motion integration lives in the graph (an `integrate-motion` node writes
     // `position += velocity * dt`), not in this host loop. Every drawn slot is passed, dead ones
     // too, as the GPU pass covers every slot; the kernel skips the dead ones.
-    this.simulation.update(slots, slotCount, deltaTime, transform);
+    this.simulation.update(
+      slots,
+      slotCount,
+      deltaTime,
+      transform,
+      this.watchedSignals > 0 ? this.reportSignal : undefined,
+    );
     this.mesh.markWritten(0, slotCount);
 
     // After the update, as the GPU pass does: the update reads last tick's age. Age is owned by
@@ -314,20 +339,42 @@ export class FXJSEmitterDriver implements FXEmitterDriver {
     }
   }
 
+  private allocatePositionsBeforeUpdate(): void {
+    const size = this.mesh.instanceCapacity * FX_CORE_POSITION_STRIDE;
+    if (this.positionsBeforeUpdate.length !== size) {
+      this.positionsBeforeUpdate = new Float32Array(size);
+    }
+  }
+
+  // One signal the update raised, after the particle's update is written.
+  private readonly reportSignal = (slot: number, signal: number): void => {
+    const sink = this.signalSinks[signal];
+    if (sink !== undefined) {
+      this.reportMoved(sink, slot);
+    }
+  };
+
   // One death found by advanceAges: its slot after this tick's update, and its velocity over it.
   private readonly reportDeath = (slot: number): void => {
+    if (this.deathSink !== undefined) {
+      this.reportMoved(this.deathSink, slot);
+    }
+  };
+
+  // A particle's slot after this tick's update, with how far it moved over the tick.
+  private reportMoved(sink: FXParticleEventSink, slot: number): void {
     const start = slot * this.mesh.slot.stride;
     const position = start + this.mesh.core.position;
     const { slots } = this.mesh;
     const before = this.positionsBeforeUpdate;
     const offset = slot * FX_CORE_POSITION_STRIDE;
     const inverseDelta = 1 / this.tickDeltaTime;
-    this.deathSink?.(
+    sink(
       slots,
       start,
       (slots[position + FX_POSITION_X] - before[offset + FX_POSITION_X]) * inverseDelta,
       (slots[position + FX_POSITION_Y] - before[offset + FX_POSITION_Y]) * inverseDelta,
       (slots[position + FX_POSITION_Z] - before[offset + FX_POSITION_Z]) * inverseDelta,
     );
-  };
+  }
 }

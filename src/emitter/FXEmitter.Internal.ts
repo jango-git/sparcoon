@@ -248,18 +248,44 @@ export function asParticleEventKind(value: unknown): FXParticleEventKind | undef
 }
 
 /**
- * One particle that was just born or just died, handed to {@link FXEmitter.onParticleEvent}
- * listeners. The same object is reused for every event: read it during the call, copy what you
- * keep.
+ * A signal the emitter's behavior raises for a particle during its life, by its name in
+ * `FXBehaviorArtifact.signals`. It fires once per update in which the signal's value is above 0.5.
+ */
+export interface FXParticleSignal {
+  readonly signal: string;
+}
+
+/** What {@link FXEmitter.onParticleEvent} reports: a birth, a death, or a named signal. */
+export type FXParticleEventType = FXParticleEventKind | FXParticleSignal;
+
+/** `value` as a particle event type, or `undefined` when it is none (a file's raw input). */
+export function asParticleEventType(value: unknown): FXParticleEventType | undefined {
+  if (typeof value === "object" && value !== null) {
+    const signal: unknown = (value as { signal?: unknown }).signal;
+    return typeof signal === "string" ? { signal } : undefined;
+  }
+  return asParticleEventKind(value);
+}
+
+/** The text of a particle event type for messages: its kind, or `signal "name"`. */
+export function describeParticleEventType(type: FXParticleEventType): string {
+  return typeof type === "string" ? type : `signal "${type.signal}"`;
+}
+
+/**
+ * One particle that was just born, just died or just raised a signal, handed to
+ * {@link FXEmitter.onParticleEvent} listeners. The same object is reused for every event: read it
+ * during the call, copy what you keep.
  */
 export interface FXParticleEvent {
-  /** `[x, y, z]` in world space: at a birth, where its spawn placed it; at a death, after its
-   *  last update. */
+  /** `[x, y, z]` in world space: at a birth, where its spawn placed it; at a death or a signal,
+   *  after the update it happened in. */
   readonly position: readonly number[];
   /**
    * `[x, y, z]` per second, in world space: at a birth, the velocity of the pose it was born from
    * (the emitter's motion, or a spawn origin's velocity); at a death, how far it moved over its
-   * last tick, the move of an emitter that simulates in its own space included.
+   * last tick, the move of an emitter that simulates in its own space included. At a signal, how
+   * far it moved over the tick it raised the signal in, measured the same way.
    */
   readonly velocity: readonly number[];
   /**

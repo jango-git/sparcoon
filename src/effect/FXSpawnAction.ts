@@ -2,8 +2,8 @@ import type {
   FXEmissionBasis,
   FXEmitterBurstOptions,
   FXEmitterPlayOptions,
-  FXParticleEventKind,
   FXParticleEventListener,
+  FXParticleEventType,
 } from "../emitter/FXEmitter.Internal.js";
 import {
   assertValidInheritCopies,
@@ -15,7 +15,7 @@ import type { FXSlotLayout } from "../instancedParticle/FXParticleSlot.js";
 
 /**
  * What makes an emitter spawn, whatever triggers it - a timeline event at a time, or a reaction to
- * the births or deaths of another emitter's particles: `count` particles at once, or `rate`
+ * the births, deaths or signals of another emitter's particles: `count` particles at once, or `rate`
  * particles per second - or per world unit the emitter travels, `over: "distance"` (a timeline
  * event only) - for `duration` seconds (`0` = without end, a timeline event only), its rate changing
  * over a finite duration as `rateCurve` says (see `FXRateCurve`).
@@ -44,7 +44,7 @@ export interface FXSpawnTarget {
 export interface FXParticleEventSource {
   /** The slot its particles' events hand out (`FXEmitter.particleSlot`). */
   readonly particleSlot: FXSlotLayout;
-  onParticleEvent(kind: FXParticleEventKind, listener: FXParticleEventListener): () => void;
+  onParticleEvent(type: FXParticleEventType, listener: FXParticleEventListener): () => void;
 }
 
 /** Where, when and how a {@link FXSpawnAction} spawns: what its burst or play takes besides its
@@ -111,8 +111,8 @@ export function assertPointAction(action: FXSpawnAction, subject: string): void 
 }
 
 /**
- * Fires `action` on `target` at every `kind` event of `source`'s particles, from where the particle
- * was born or died and moving as the event says (see `FXParticleEvent`), its births
+ * Fires `action` on `target` at every `type` event of `source`'s particles, from where the particle
+ * was when it happened and moving as the event says (see `FXParticleEvent`), its births
  * inheriting what `copies` take of it (see `FXSpawnOrigin`). Both sides' layouts are read at
  * the call: a source or target rebuilt with another one is connected afresh.
  * @returns Disconnects the two.
@@ -122,7 +122,7 @@ export function assertPointAction(action: FXSpawnAction, subject: string): void 
  */
 export function connectReaction(
   source: FXParticleEventSource,
-  kind: FXParticleEventKind,
+  type: FXParticleEventType,
   target: FXSpawnTarget,
   action: FXSpawnAction,
   copies: FXInheritCopies = [],
@@ -146,7 +146,7 @@ export function connectReaction(
   /** The source's births are thinned by the quality level already, so its particles' spawns are
    *  not thinned again. */
   const reactionOptions = { origin, scaleByQuality: false };
-  return source.onParticleEvent(kind, (event) => {
+  return source.onParticleEvent(type, (event) => {
     origin.position = event.position;
     origin.velocity = event.velocity;
     inheritFrom(event.slot, copies, defaults, inherited);

@@ -52,12 +52,14 @@ import type {
   FXEmitterSortOptions,
   FXParticleEventKind,
   FXParticleEventListener,
+  FXParticleEventType,
   FXSpawnOrigin,
 } from "./FXEmitter.Internal.js";
 import {
   asEmissionBasis,
-  asParticleEventKind,
+  asParticleEventType,
   assertValidSpawnPose,
+  describeParticleEventType,
   EMITTER_DEFAULT_CAST_SHADOW,
   EMITTER_DEFAULT_EXPECTED_CAPACITY,
   EMITTER_DEFAULT_PREWARM_MAX_STEP_COUNT,
@@ -167,6 +169,10 @@ export class FXEmitter extends Object3D {
   // Each kind of particle event: its listeners, and the events ticks found, handed out after the
   // whole world ticked (afterWorldTick).
   private readonly events: Readonly<Record<FXParticleEventKind, FXParticleEventChannel>>;
+  // Each signal of its behavior, by its index in the driver's `signals`.
+  private readonly signalChannels: readonly FXParticleEventChannel[];
+  // Every channel above.
+  private readonly eventChannels: readonly FXParticleEventChannel[];
   // This tick's births at a pose other than its own, seeded after its pass (reused per tick).
   private readonly birthsElsewhere: FXDueBirth[] = [];
 
@@ -222,6 +228,13 @@ export class FXEmitter extends Object3D {
         driver.watch(kind, sink);
       });
     this.events = { birth: channel("birth"), death: channel("death") };
+    this.signalChannels = driver.signals.map(
+      (name, index) =>
+        new FXParticleEventChannel(driver.slot, this.simulation, (sink) => {
+          driver.watchSignal(index, sink);
+        }),
+    );
+    this.eventChannels = [this.events.birth, this.events.death, ...this.signalChannels];
     this.driver = driver;
     this.particleDraw = draw;
     this.strips = new FXEmitterStrips(this, driver, limits);
@@ -290,6 +303,11 @@ export class FXEmitter extends Object3D {
    *  deaths are seen, a GPU-driven one's never leave the GPU. */
   public get reportsParticleEvents(): boolean {
     return this.driver.reportsEvents;
+  }
+
+  /** The names of the signals its behavior raises for {@link onParticleEvent}. */
+  public get particleSignals(): readonly string[] {
+    return this.driver.signals;
   }
 
   /** Whether this emitter draws its particles: built or swapped with a render artifact for them. */
@@ -521,7 +539,7 @@ export class FXEmitter extends Object3D {
     this.pendingBursts.length = 0;
     this.activePlays.length = 0;
     this.dueBirths.length = 0;
-    for (const channel of Object.values(this.events)) {
+    for (const channel of this.eventChannels) {
       channel.destroy();
     }
 
@@ -641,49 +659,65 @@ export class FXEmitter extends Object3D {
   }
 
   /**
-   * Calls `listener` for each `kind` event of this emitter's particles, after every emitter of
+   * Calls `listener` for each `type` event of this emitter's particles, after every emitter of
    * this world has ticked (so a listener spawning elsewhere does it the same way whatever order
    * the emitters tick in: the births land on the next tick). Watching costs a copy of each
-   * event's slot, and for deaths also a copy of the particle positions per tick, while any
-   * listener of that kind is attached.
+   * event's slot, and for deaths and signals also a copy of the particle positions per tick, while
+   * any listener of that type is attached.
    *
    * - `"birth"`: once per particle born alive, however its birth came about (a burst, a play, a
-   *   death reaction).
+   *   reaction).
    * - `"death"`: once per particle that dies of age or is killed by its behavior's update (`kill`).
    *   A particle a birth overwrites in a full ring, or one {@link reset} clears, does not die.
+   * - `{ signal: name }`: once per update in which a live particle raises the signal `name` of its
+   *   behavior ({@link particleSignals}).
    *
-   * Neither is reported for the particles of {@link prewarm}.
+   * None is reported for the particles of {@link prewarm}.
    * @returns Detaches `listener`.
-   * @throws On a kind that is neither. On a GPU-driven emitter (see {@link reportsParticleEvents}):
-   *   its particles' state lives on the GPU, and reading it back would stall the pipeline. Build
-   *   an event source without a GPU kernel.
+   * @throws On a type that is none of these, or a signal its behavior does not raise. On a
+   *   GPU-driven emitter (see {@link reportsParticleEvents}): its particles' state lives on the
+   *   GPU, and reading it back would stall the pipeline. Build an event source without a GPU
+   *   kernel.
    */
-  public onParticleEvent(kind: FXParticleEventKind, listener: FXParticleEventListener): () => void {
-    // Checked at runtime too: a plain-JS host can pass any string.
-    if (asParticleEventKind(kind) === undefined) {
+  public onParticleEvent(type: FXParticleEventType, listener: FXParticleEventListener): () => void {
+    // Checked at runtime too: a plain-JS host can pass anything.
+    const checked = asParticleEventType(type);
+    if (checked === undefined) {
       throw new Error(
-        `FXEmitter.onParticleEvent: expected one of ${FX_PARTICLE_EVENT_KINDS.join(", ")}, ` +
-          `got ${kind}`,
+        `FXEmitter.onParticleEvent: expected one of ${FX_PARTICLE_EVENT_KINDS.join(", ")} ` +
+          `or { signal: name }, got ${JSON.stringify(type)}`,
       );
     }
     if (!this.driver.reportsEvents) {
       throw new Error(
-        `FXEmitter.onParticleEvent: a GPU-driven emitter cannot report its particles' ${kind}s - ` +
-          "build it without a gpuKernel",
+        `FXEmitter.onParticleEvent: a GPU-driven emitter cannot report its particles' ` +
+          `${describeParticleEventType(checked)} events - build it without a gpuKernel`,
+      );
+    }
+    const channel = this.channelOf(checked);
+    if (channel === undefined) {
+      throw new Error(
+        `FXEmitter.onParticleEvent: its behavior raises no ${describeParticleEventType(checked)}` +
+          (this.driver.signals.length === 0
+            ? ""
+            : `. It raises ${this.driver.signals.map((name) => `"${name}"`).join(", ")}`),
       );
     }
     if (this.destroyed) {
       return NO_OP;
     }
-    return this.events[kind].listen(listener);
+    return channel.listen(listener);
   }
 
   /**
    * @internal Hands this tick's particle events to their {@link onParticleEvent} listeners:
-   * deaths, then births, as a tick produces them. Driven by {@link FXWorld.update} after every
-   * object of the world ticked.
+   * signals, then deaths, then births, as a tick produces them. Driven by {@link FXWorld.update}
+   * after every object of the world ticked.
    */
   public afterWorldTick(): void {
+    for (const channel of this.signalChannels) {
+      channel.dispatch();
+    }
     this.events.death.dispatch();
     this.events.birth.dispatch();
   }
@@ -750,7 +784,7 @@ export class FXEmitter extends Object3D {
     }
     // Births and deaths of a simulated past are not events: nothing should spawn where they
     // happened.
-    for (const channel of Object.values(this.events)) {
+    for (const channel of this.eventChannels) {
       channel.clearPending();
     }
   }
@@ -796,7 +830,7 @@ export class FXEmitter extends Object3D {
     this.pendingBursts.length = 0;
     this.activePlays.length = 0;
     this.dueBirths.length = 0;
-    for (const channel of Object.values(this.events)) {
+    for (const channel of this.eventChannels) {
       channel.clear();
     }
     this.settle();
@@ -1333,6 +1367,15 @@ export class FXEmitter extends Object3D {
   private sortEye(): FXSortEye | undefined {
     const camera = this.camera?.getWorldPosition(this.sortingCameraWorldPosition);
     return camera === undefined ? undefined : this.simulation.sortEye(camera);
+  }
+
+  /** The channel of `type`, `undefined` for a signal its behavior does not raise. */
+  private channelOf(type: FXParticleEventType): FXParticleEventChannel | undefined {
+    if (typeof type === "string") {
+      return this.events[type];
+    }
+    const index = this.driver.signals.indexOf(type.signal);
+    return index < 0 ? undefined : this.signalChannels[index];
   }
 }
 

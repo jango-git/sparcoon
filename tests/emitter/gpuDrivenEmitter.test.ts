@@ -580,11 +580,14 @@ describe("FXEmitter GPU driver", () => {
     expect(uploaded).toContainEqual([7, 0.5, 0]);
   });
 
-  it("refuses to report births and deaths: its particles' state never leaves the GPU", () => {
+  it("refuses to report births, deaths and signals: its particles' state never leaves the GPU", () => {
     const { emitter } = gpuEmitter(8);
     expect(emitter.reportsParticleEvents).toBe(false);
     expect(() => emitter.onParticleEvent("death", () => undefined)).toThrow(/GPU-driven/);
     expect(() => emitter.onParticleEvent("birth", () => undefined)).toThrow(/GPU-driven/);
+    expect(() => emitter.onParticleEvent({ signal: "hit" }, () => undefined)).toThrow(
+      /GPU-driven.*signal "hit"/,
+    );
   });
 
   it("builds a reaction source on the CPU in an effect, whatever its GPU kernel", () => {

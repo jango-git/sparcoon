@@ -11,6 +11,9 @@ on the minor it was built for - after such an update, re-export every effect.
 
 - A play's rate can follow a curve over its duration, set by `rateCurve` in `FXEmitter.play`
   options and in the exported events and reactions.
+- A particle can raise named signals during its life, set in the emitter's behavior. A listener
+  of `FXEmitter.onParticleEvent({ signal: name })` and a reaction with `on: { signal: name }` fire
+  on them, and `FXEmitter.particleSignals` lists the names an emitter raises.
 
 ### Changed
 

@@ -1,6 +1,7 @@
 import type {
   FXBehaviorArtifact,
   FXEmitterTransform,
+  FXSignalReporter,
   FXValueSlot,
 } from "../artifact/FXArtifact.js";
 import { ownSlots } from "../artifact/FXValueSlots.Internal.js";
@@ -84,14 +85,25 @@ export class FXSimulationHolder {
     );
   }
 
+  /** Updates slots `[0, count)`, handing `signal` the signals they raise when given. */
   public update(
     slots: Float32Array,
     count: number,
     deltaTime: number,
     emitter: FXEmitterTransform,
+    signal?: FXSignalReporter,
   ): void {
     this.seed = (this.seed + 1) >>> 0;
-    this.artifact.update(slots, count, deltaTime, this.seed, this.bindings, emitter, this.quality);
+    this.artifact.update(
+      slots,
+      count,
+      deltaTime,
+      this.seed,
+      this.bindings,
+      emitter,
+      this.quality,
+      signal,
+    );
   }
 
   /**

@@ -45,8 +45,8 @@ Every effect above plays on the [examples page](https://jango-git.github.io/spar
   skinned one in its current pose.
 - Collisions with planes, boxes, spheres, cones, signed distance fields (SDF) baked from meshes and
   the depth of the rendered scene.
-- Particle birth and death events for reactions between emitters and for listeners in your code,
-  with attribute inheritance.
+- Particle birth, death and signal events for reactions between emitters and for listeners in your
+  code, with attribute inheritance.
 - One effect spawned at many points at once, every spawn simulated and drawn by its shared
   emitters.
 - Soft particles, scene lighting and shadows.
@@ -308,7 +308,7 @@ if (sparks) {
   more. The curve is linear between points and held beyond the first and last.
 - Below the `"high"` quality level a burst and a play are thinned (see [Quality](#quality)).
 
-### Particle births and deaths
+### Particle events
 
 ```ts
 const shells = effect.getEmitter("Shells");
@@ -316,15 +316,20 @@ const stopListening = shells?.onParticleEvent("death", (death) => {
   playBang(death.position); // the object is reused, so copy what you keep
 });
 shells?.onParticleEvent("birth", (birth) => playLaunch(birth.position));
+shells?.onParticleEvent({ signal: "hit" }, (hit) => playThud(hit.position));
 ```
 
-- Only a CPU emitter reports births and deaths (`reportsParticleEvents`). The source of a reaction
-  simulates on the CPU if the emitter reacting to it is built at the current quality level.
-- Listeners run after every emitter of the world has ticked: in one frame deaths first, then
-  births.
+- A signal is raised by the emitter's behavior graph during a particle's life, once per update in
+  which its value is above 0.5. `particleSignals` lists the names an emitter raises, and a name it
+  does not raise throws.
+- Only a CPU emitter reports events (`reportsParticleEvents`). The source of a reaction simulates
+  on the CPU if the emitter reacting to it is built at the current quality level.
+- Listeners run after every emitter of the world has ticked: in one frame signals first, then
+  deaths, then births.
 - Positions and velocities are reported in world space. A birth is reported at the position its
   spawn chose, with the velocity of the emitter or of the spawn origin. A death is reported after
-  the particle's last update, with how fast it moved through the world over its last frame.
+  the particle's last update and a signal after the update that raised it, each with how fast the
+  particle moved through the world over that frame.
 - `slot` holds every attribute of the particle, in the space the emitter simulates in. At a birth only what its spawn wrote is set. To let
   the particles of your own burst inherit values, pass them in `origin.inherited`. Without it the
   particles get the default values.
