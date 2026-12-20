@@ -5,9 +5,15 @@ import {
   FX_TRANSFORM_FEEDBACK_SCENE_DEPTH_UNIFORM,
   FX_TRANSFORM_FEEDBACK_VIEW_PROJECTION_UNIFORM,
 } from "../../src/behaviorTransformFeedbackLayout.js";
-import { FX_NO_SURFACE_DISTANCE } from "../../src/helpers/surface.js";
+import {
+  FX_NO_SURFACE_CONTACT,
+  FX_SCENE_DEPTH_NO_PICK,
+  FX_SCENE_DEPTH_PICK_MAX_TRIES,
+  FX_SCENE_DEPTH_STEEPEST_SURFACE,
+} from "../../src/helpers/surface.js";
 import { everyTier, type FXGLSLHelperDefinition } from "./helperDefinition.js";
 import { STANDARD_HASH } from "./noiseHash.js";
+import { STANDARD_SEED_HASH } from "./seedHash.js";
 
 /** The helpers of the compiler's functions and render nodes that no noise family generates. */
 
@@ -120,26 +126,77 @@ const MESH_FETCH: FXGLSLHelperDefinition = {
   requires: { standard: [] },
 };
 
-/** `sceneDepthContact` where there is no surface: an up normal and {@link FX_NO_SURFACE_DISTANCE}. */
-const NO_SURFACE_CONTACT = [0, 1, 0, FX_NO_SURFACE_DISTANCE] as const;
+/** `values` as GLSL float literals, comma-separated. */
+function glslFloats(values: readonly number[]): string {
+  return values.map((value) => value.toFixed(1)).join(", ");
+}
+
+/** Squared cosine of the angle from the view ray within which a depth difference crosses a gap. */
+const STEEPEST_COSINE_SQUARED =
+  Math.cos(((90 - FX_SCENE_DEPTH_STEEPEST_SURFACE) * Math.PI) / 180) ** 2;
+
+/**
+ * The opaque scene in the scene depth, read at a view coordinate (0 to 1 across the view the depth
+ * was drawn for). `fxSceneDepthAt` is the depth there: the coordinate is clamped half a texel
+ * inside the view and scaled into the region of the texture the view fills, so no tap reads past
+ * the region. `fxSceneDepthUnproject` takes a view point (coordinate and depth) to the world with
+ * the inverse of the view-projection the depth was drawn with, and `fxSceneDepthPoint` the
+ * coordinate's own. `fxSceneDepthNormal` is the normal at a coordinate whose world point is
+ * `center`, facing the camera, and the world area of its texel, 0 where it has none: the cross
+ * product of the shorter of the two one-sided differences on each axis, so it does not bend across
+ * the edge of a silhouette. A texel has none where that shorter difference runs within
+ * {@link FX_SCENE_DEPTH_STEEPEST_SURFACE} degrees of the view ray: its neighbours on that axis lie
+ * across a gap in depth, as on an object a texel wide in front of a farther one.
+ */
+const SCENE_DEPTH_SURFACE: FXGLSLHelperDefinition = {
+  name: "FX_GLSL_SCENE_DEPTH_SURFACE",
+  source: `float fxSceneDepthAt(vec2 uv) {
+  vec2 halfTexel = 0.5 * ${FX_TRANSFORM_FEEDBACK_SCENE_DEPTH_FRAME_UNIFORM}.xy;
+  return texture(${FX_TRANSFORM_FEEDBACK_SCENE_DEPTH_UNIFORM}, clamp(uv, halfTexel, 1.0 - halfTexel) * ${FX_TRANSFORM_FEEDBACK_SCENE_DEPTH_FRAME_UNIFORM}.zw).r;
+}
+vec3 fxSceneDepthUnproject(vec3 view) {
+  vec4 point = ${FX_TRANSFORM_FEEDBACK_INVERSE_VIEW_PROJECTION_UNIFORM} * vec4(view * 2.0 - 1.0, 1.0);
+  return point.xyz / point.w;
+}
+vec3 fxSceneDepthPoint(vec2 uv) {
+  return fxSceneDepthUnproject(vec3(uv, fxSceneDepthAt(uv)));
+}
+vec4 fxSceneDepthNormal(vec2 uv, vec3 center) {
+  vec2 texel = ${FX_TRANSFORM_FEEDBACK_SCENE_DEPTH_FRAME_UNIFORM}.xy;
+  vec3 right = fxSceneDepthPoint(uv + vec2(texel.x, 0.0)) - center;
+  vec3 left = center - fxSceneDepthPoint(uv - vec2(texel.x, 0.0));
+  vec3 up = fxSceneDepthPoint(uv + vec2(0.0, texel.y)) - center;
+  vec3 down = center - fxSceneDepthPoint(uv - vec2(0.0, texel.y));
+  vec3 across = dot(right, right) < dot(left, left) ? right : left;
+  vec3 along = dot(up, up) < dot(down, down) ? up : down;
+  vec3 ray = center - fxSceneDepthUnproject(vec3(uv, 0.0));
+  float rayLengthSquared = dot(ray, ray);
+  float acrossRay = dot(across, ray);
+  float alongRay = dot(along, ray);
+  if (acrossRay * acrossRay > ${STEEPEST_COSINE_SQUARED} * dot(across, across) * rayLengthSquared ||
+      alongRay * alongRay > ${STEEPEST_COSINE_SQUARED} * dot(along, along) * rayLengthSquared) {
+    return vec4(0.0);
+  }
+  vec3 normal = cross(across, along);
+  float area = length(normal);
+  if (area == 0.0) {
+    return vec4(0.0);
+  }
+  return vec4(normal / (dot(normal, ray) > 0.0 ? -area : area), area);
+}`,
+  requires: { standard: [] },
+};
 
 /**
  * The surface of the scene depth at a world-space point, as `vec4(normal, distance)`. The point is
- * projected onto the depth texture with the view-projection the depth was drawn with, and the depth
- * around it is unprojected back to world points with the inverse. The normal crosses the shorter of
- * the two one-sided differences on each axis, so it does not bend across the edge of a silhouette,
- * and faces the camera. There is no surface without depth, off screen, behind the camera, on the far
- * plane (nothing drawn), or deeper than `thickness` behind the surface (the point is behind an
- * occluder, not in it).
+ * projected into the view with the view-projection the depth was drawn with. There is no surface
+ * without depth, off screen, behind the camera, on the far plane (nothing drawn), or deeper than
+ * `thickness` behind the surface (the point is behind an occluder, not in it).
  */
 const SCENE_DEPTH_CONTACT: FXGLSLHelperDefinition = {
   name: "FX_GLSL_SCENE_DEPTH_CONTACT",
-  source: `vec3 fxSceneDepthPoint(vec2 uv) {
-  vec4 point = ${FX_TRANSFORM_FEEDBACK_INVERSE_VIEW_PROJECTION_UNIFORM} * vec4(vec3(uv, texture(${FX_TRANSFORM_FEEDBACK_SCENE_DEPTH_UNIFORM}, uv).r) * 2.0 - 1.0, 1.0);
-  return point.xyz / point.w;
-}
-vec4 fxSceneDepthContact(vec3 position, float thickness) {
-  vec4 none = vec4(${NO_SURFACE_CONTACT.map((value) => value.toFixed(1)).join(", ")});
+  source: `vec4 fxSceneDepthContact(vec3 position, float thickness) {
+  vec4 none = vec4(${glslFloats(FX_NO_SURFACE_CONTACT)});
   if (${FX_TRANSFORM_FEEDBACK_SCENE_DEPTH_FRAME_UNIFORM}.z == 0.0) {
     return none;
   }
@@ -148,26 +205,97 @@ vec4 fxSceneDepthContact(vec3 position, float thickness) {
     return none;
   }
   vec2 uv = clip.xy / clip.w * 0.5 + 0.5;
-  if (texture(${FX_TRANSFORM_FEEDBACK_SCENE_DEPTH_UNIFORM}, uv).r >= 1.0) {
+  float depth = fxSceneDepthAt(uv);
+  if (depth >= 1.0) {
     return none;
   }
-  vec2 texel = ${FX_TRANSFORM_FEEDBACK_SCENE_DEPTH_FRAME_UNIFORM}.xy;
-  vec3 center = fxSceneDepthPoint(uv);
-  vec3 right = fxSceneDepthPoint(uv + vec2(texel.x, 0.0)) - center;
-  vec3 left = center - fxSceneDepthPoint(uv - vec2(texel.x, 0.0));
-  vec3 up = fxSceneDepthPoint(uv + vec2(0.0, texel.y)) - center;
-  vec3 down = center - fxSceneDepthPoint(uv - vec2(0.0, texel.y));
-  vec3 normal = cross(dot(right, right) < dot(left, left) ? right : left, dot(up, up) < dot(down, down) ? up : down);
-  float area = length(normal);
-  if (area == 0.0) {
+  vec3 center = fxSceneDepthUnproject(vec3(uv, depth));
+  vec4 surface = fxSceneDepthNormal(uv, center);
+  if (surface.w == 0.0) {
     return none;
   }
-  vec4 near = ${FX_TRANSFORM_FEEDBACK_INVERSE_VIEW_PROJECTION_UNIFORM} * vec4(uv * 2.0 - 1.0, -1.0, 1.0);
-  normal /= dot(normal, near.xyz / near.w - center) < 0.0 ? -area : area;
-  float distance = dot(position - center, normal);
-  return distance < -thickness ? none : vec4(normal, distance);
+  float distance = dot(position - center, surface.xyz);
+  return distance < -thickness ? none : vec4(surface.xyz, distance);
 }`,
-  requires: { standard: [] },
+  requires: { standard: [SCENE_DEPTH_SURFACE] },
+};
+
+/** The opening of a pick: no point without depth, then a loop of up to `tries` tries, each its
+ *  own salt. */
+const PICK_OPENING = `  vec4 none = vec4(${glslFloats(FX_SCENE_DEPTH_NO_PICK)});
+  if (${FX_TRANSFORM_FEEDBACK_SCENE_DEPTH_FRAME_UNIFORM}.z == 0.0) {
+    return none;
+  }
+  for (float index = 0.0; index < tries; index += 1.0) {
+    float trySalt = salt + index / ${FX_SCENE_DEPTH_PICK_MAX_TRIES.toFixed(1)};`;
+
+/**
+ * A random point of the opaque scene in the scene depth, as `vec4(view, missed)`: its view point
+ * (coordinate and depth), and 1 where no try found one (the point is then
+ * {@link FX_SCENE_DEPTH_NO_PICK}). Each try draws a view coordinate from the seed hash of `seed` and
+ * `salt + try / FX_SCENE_DEPTH_PICK_MAX_TRIES`, apart from each other and from other salts, the
+ * first as `salt` itself, and takes any point where something is drawn: evenly over the view.
+ */
+const SCENE_DEPTH_PICK: FXGLSLHelperDefinition = {
+  name: "FX_GLSL_SCENE_DEPTH_PICK",
+  source: `vec4 fxSceneDepthPick(vec3 seed, float salt, float tries) {
+${PICK_OPENING}
+    vec2 uv = fxSeedHash2(seed, trySalt);
+    float depth = fxSceneDepthAt(uv);
+    if (depth < 1.0) {
+      return vec4(uv, depth, 0.0);
+    }
+  }
+  return none;
+}`,
+  requires: { standard: [STANDARD_SEED_HASH, SCENE_DEPTH_SURFACE] },
+};
+
+/**
+ * {@link SCENE_DEPTH_PICK} reading the normal at each point: a try takes it only when the normal is
+ * within `minCosine` of `direction` (both world space, below -1 takes every normal) and it passes
+ * the area draw, taken with the probability `area / referenceArea`, capped at 1, where `area` is
+ * its texel's world area (a `referenceArea` of 0 takes every point).
+ */
+const SCENE_DEPTH_PICK_FILTERED: FXGLSLHelperDefinition = {
+  name: "FX_GLSL_SCENE_DEPTH_PICK_FILTERED",
+  source: `vec4 fxSceneDepthPickFiltered(vec3 seed, float salt, vec3 direction, float minCosine, float referenceArea, float tries) {
+${PICK_OPENING}
+    vec3 draws = fxSeedHash3(seed, trySalt);
+    float depth = fxSceneDepthAt(draws.xy);
+    if (depth >= 1.0) {
+      continue;
+    }
+    vec4 surface = fxSceneDepthNormal(draws.xy, fxSceneDepthUnproject(vec3(draws.xy, depth)));
+    if (surface.w == 0.0 || dot(surface.xyz, direction) < minCosine || draws.z * referenceArea > surface.w) {
+      continue;
+    }
+    return vec4(draws.xy, depth, 0.0);
+  }
+  return none;
+}`,
+  requires: { standard: [STANDARD_SEED_HASH, SCENE_DEPTH_SURFACE] },
+};
+
+/**
+ * The world area of a texel in the middle of the view on a surface facing the camera `distance` in
+ * front of its near plane. As a filtered pick's `referenceArea` it thins closer surfaces to the
+ * density of that one, and takes farther and grazing ones always.
+ */
+const SCENE_DEPTH_REFERENCE_AREA: FXGLSLHelperDefinition = {
+  name: "FX_GLSL_SCENE_DEPTH_REFERENCE_AREA",
+  source: `float fxSceneDepthReferenceArea(float distance) {
+  vec3 near = fxSceneDepthUnproject(vec3(0.5, 0.5, 0.0));
+  vec3 forward = normalize(fxSceneDepthUnproject(vec3(0.5)) - near);
+  vec4 clip = ${FX_TRANSFORM_FEEDBACK_VIEW_PROJECTION_UNIFORM} * vec4(near + forward * distance, 1.0);
+  vec3 view = clip.xyz / clip.w * 0.5 + 0.5;
+  vec2 texel = ${FX_TRANSFORM_FEEDBACK_SCENE_DEPTH_FRAME_UNIFORM}.xy;
+  vec3 center = fxSceneDepthUnproject(view);
+  vec3 right = fxSceneDepthUnproject(view + vec3(texel.x, 0.0, 0.0)) - center;
+  vec3 up = fxSceneDepthUnproject(view + vec3(0.0, texel.y, 0.0)) - center;
+  return length(cross(right, up));
+}`,
+  requires: { standard: [SCENE_DEPTH_SURFACE] },
 };
 
 /** The helpers of the render nodes: the same text on both tiers. */
@@ -283,6 +411,10 @@ export const LIBRARY_HELPERS: readonly FXGLSLHelperDefinition[] = [
   ...MATRIX_HELPERS,
   RAND,
   MESH_FETCH,
+  SCENE_DEPTH_SURFACE,
   SCENE_DEPTH_CONTACT,
+  SCENE_DEPTH_PICK,
+  SCENE_DEPTH_PICK_FILTERED,
+  SCENE_DEPTH_REFERENCE_AREA,
   ...NODE_HELPERS,
 ];

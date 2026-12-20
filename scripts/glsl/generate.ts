@@ -3,7 +3,7 @@ import { fractalHelpers } from "./fractalNoise.js";
 import type { FXGLSLHelperDefinition } from "./helperDefinition.js";
 import { LIBRARY_HELPERS } from "./library.js";
 import { BASELINE_NOISE_HASH, NOISE_HASHES, STANDARD_NOISE_HASH } from "./noiseHash.js";
-import { seedHashHelper } from "./seedHash.js";
+import { seedHashHelper, STANDARD_SEED_HASH } from "./seedHash.js";
 import { noisedHelper, noiseHelper } from "./valueNoise.js";
 import { voronoiHelpers } from "./voronoiNoise.js";
 
@@ -27,7 +27,8 @@ function catalog(): readonly FXGLSLHelperDefinition[] {
     noised.standard,
     ...fractalHelpers(noise, noised),
     ...NOISE_HASHES.flatMap(voronoiHelpers),
-    ...NOISE_HASHES.map(seedHashHelper),
+    seedHashHelper(BASELINE_NOISE_HASH),
+    STANDARD_SEED_HASH,
     ...LIBRARY_HELPERS,
   ];
 }

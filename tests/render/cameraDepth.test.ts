@@ -6,6 +6,7 @@ import {
   PerspectiveCamera,
   Scene,
   type ShaderMaterial,
+  Vector2,
   Vector4,
   type WebGLRenderer,
   type WebGLRenderTarget,
@@ -142,6 +143,18 @@ describe("camera depth", () => {
     expect(material.fragmentShader).toContain(
       "vec2 uv = (gl_FragCoord.xy - fxCameraDepthViewport.xy) * fxCameraDepthViewport.zw;",
     );
+  });
+
+  it("maps the depth's region onto the viewport being drawn, as the region is at each draw", () => {
+    const material = colorMaterial(fadingArtifact());
+    const camera = new PerspectiveCamera();
+    const region = new Vector2(320, 240);
+    fxSetCameraDepth(camera, new DepthTexture(1280, 960), region);
+    draw(material, rendererInto(null, new Vector4(16, 8, 640, 480)), camera);
+    expect(depthUniforms(material).viewport).toEqual([16, 8, 0.25 / 640, 0.25 / 480]);
+    region.set(640, 480);
+    draw(material, rendererInto(null, new Vector4(16, 8, 640, 480)), camera);
+    expect(depthUniforms(material).viewport).toEqual([16, 8, 0.5 / 640, 0.5 / 480]);
   });
 
   it("draws hard for a camera without depth, and once its depth is taken away", () => {

@@ -8,6 +8,7 @@ import {
   PerspectiveCamera,
   Skeleton,
   SkinnedMesh,
+  Vector2,
   WebGLRenderTarget,
 } from "three";
 import { describe, expect, it, vi } from "vitest";
@@ -886,7 +887,7 @@ describe("FXTransformFeedbackSimulationHolder", () => {
           `uniform highp sampler2D ${FX_TRANSFORM_FEEDBACK_SCENE_DEPTH_UNIFORM};`,
           `uniform mat4 ${FX_TRANSFORM_FEEDBACK_VIEW_PROJECTION_UNIFORM};`,
           `uniform mat4 ${FX_TRANSFORM_FEEDBACK_INVERSE_VIEW_PROJECTION_UNIFORM};`,
-          `uniform vec3 ${FX_TRANSFORM_FEEDBACK_SCENE_DEPTH_FRAME_UNIFORM};`,
+          `uniform vec4 ${FX_TRANSFORM_FEEDBACK_SCENE_DEPTH_FRAME_UNIFORM};`,
           "",
         ].join("\n"),
       ),
@@ -950,6 +951,7 @@ describe("FXTransformFeedbackSimulationHolder", () => {
           1 / 64,
           1 / 32,
           1,
+          1,
         ]);
         expect(uniforms.get(FX_TRANSFORM_FEEDBACK_VIEW_PROJECTION_UNIFORM)).toEqual(
           view.viewProjection.elements,
@@ -957,6 +959,35 @@ describe("FXTransformFeedbackSimulationHolder", () => {
         expect(uniforms.get(FX_TRANSFORM_FEEDBACK_INVERSE_VIEW_PROJECTION_UNIFORM)).toEqual(
           view.inverseViewProjection.elements,
         );
+      } finally {
+        mesh.destroy(false);
+        holder.destroy();
+      }
+    });
+
+    it("reads the region of the depth the view fills, as it is at each tick", () => {
+      const mock = mockRenderer();
+      const { camera, target } = cameraWithDepth(mock);
+      const region = new Vector2(16, 8);
+      fxSetCameraDepth(camera, target.depthTexture, region);
+      const view = new FXCameraView();
+      view.capture(camera);
+      const holder = new FXTransformFeedbackSimulationHolder(
+        mock.renderer,
+        reading(),
+        poses,
+        { u_s: { kind: "surface", table: surface } },
+        view,
+      );
+      const mesh = meshFor(mock, holder);
+      const frame = (): unknown => {
+        tick(holder, mesh);
+        return mock.gl.uniforms.get(FX_TRANSFORM_FEEDBACK_SCENE_DEPTH_FRAME_UNIFORM);
+      };
+      try {
+        expect(frame()).toEqual([1 / 16, 1 / 8, 16 / 64, 8 / 32]);
+        region.set(32, 16);
+        expect(frame()).toEqual([1 / 32, 1 / 16, 32 / 64, 16 / 32]);
       } finally {
         mesh.destroy(false);
         holder.destroy();

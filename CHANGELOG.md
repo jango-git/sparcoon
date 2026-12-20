@@ -5,6 +5,25 @@ Every notable change to sparcoon, as it affects a game playing effects exported 
 major is 0, a minor release may change what an exported effect is made of, and an effect plays only
 on the minor it was built for - after such an update, re-export every effect.
 
+## 0.29.0 - 2026-12-21
+
+### Added
+
+- `fxSetCameraDepth(camera, depth, region)` takes a depth that fills only the bottom left corner
+  of its texture, `region` texels in size, for example one drawn smaller at a dynamic resolution
+  without reallocating the texture. The region is read at every use.
+- An effect's behavior can give GPU-simulated particles a birth point on the opaque scene in the
+  camera's depth (Random Depth Point), with the same requirements as Depth Sample. See
+  [Scene depth](README.md#scene-depth).
+- An effect's behavior can kill a particle at its birth. Such a particle is reported neither as a
+  birth nor as a death.
+
+### Changed
+
+- Depth Sample finds no surface where the scene's depth turns more than 88 degrees away from the
+  camera, such as across the gap between an object's outline and the scene behind it.
+- Re-export every effect with Depth Sample.
+
 ## 0.28.0 - 2026-12-12
 
 ### Added

@@ -2,6 +2,7 @@ import type { Camera, IUniform, Scene, ShaderMaterial, Texture, WebGLRenderer } 
 import { Vector4 } from "three";
 
 import type { FXRenderArtifact } from "../artifact/FXArtifact.js";
+import type { FXCameraDepthSource } from "./FXCameraDepth.js";
 import { cameraDepthOf } from "./FXCameraDepth.js";
 import type { FXRenderMode } from "./FXMaterialOptions.js";
 
@@ -13,8 +14,8 @@ const UNIFORMS = {
   texture: "fxCameraDepth",
   // The projection's z and w rows' depth terms, (P[2][2], P[3][2], P[2][3], P[3][3]).
   projection: "fxCameraDepthProjection",
-  // The viewport being drawn, in drawing-buffer pixels: (x, y, 1 / width, 1 / height), all zero
-  // when the camera has no depth.
+  // The viewport being drawn, in drawing-buffer pixels, and the share of the depth texture the view
+  // fills: (x, y, shareX / width, shareY / height), all zero when the camera has no depth.
   viewport: "fxCameraDepthViewport",
 } as const;
 
@@ -74,11 +75,26 @@ export function assertCameraDepthMode(render: FXRenderArtifact, renderMode: FXRe
  * The depth `camera` was given, unless the renderer draws into the target that owns it - that
  * depth's own pre-pass, where reading it is a feedback loop.
  */
-export function readableCameraDepth(renderer: WebGLRenderer, camera: Camera): Texture | undefined {
+export function readableCameraDepth(
+  renderer: WebGLRenderer,
+  camera: Camera,
+): FXCameraDepthSource | undefined {
   const depth = cameraDepthOf(camera);
-  return depth === undefined || renderer.getRenderTarget()?.depthTexture === depth
+  return depth === undefined || renderer.getRenderTarget()?.depthTexture === depth.texture
     ? undefined
     : depth;
+}
+
+/**
+ * The part of `depth` the view fills - its region, or the whole texture without one - as
+ * (1 / width, 1 / height, width / texture width, height / texture height): the size of a texel in
+ * view coordinates and the share of the texture the view covers.
+ */
+export function cameraDepthRegion(depth: FXCameraDepthSource, out: Vector4): Vector4 {
+  const { width, height } = depth.texture.image as { width: number; height: number };
+  const regionWidth = depth.region?.x ?? width;
+  const regionHeight = depth.region?.y ?? height;
+  return out.set(1 / regionWidth, 1 / regionHeight, regionWidth / width, regionHeight / height);
 }
 
 // Three calls `Material.onBeforeRender` before every draw (three r157 included); `@types/three`
@@ -88,15 +104,16 @@ type FXMaterialDrawHook = (renderer: WebGLRenderer, scene: Scene, camera: Camera
 /**
  * Wires the camera depth into `material`, resolved per draw from the camera drawing it - the same
  * material is drawn by every camera that sees it. A camera without depth, or one drawing into the
- * target that owns its depth (that depth's own pre-pass), gets no fade. The depth maps onto the
- * viewport being drawn, the one `gl_FragCoord` counts from. Three re-uploads a material's uniforms
- * in every render call and whenever the camera changes, each view of an `ArrayCamera` included, so
- * a per-draw write is all it takes.
+ * target that owns its depth (that depth's own pre-pass), gets no fade. The depth's region maps
+ * onto the viewport being drawn, the one `gl_FragCoord` counts from. Three re-uploads a material's
+ * uniforms in every render call and whenever the camera changes, each view of an `ArrayCamera`
+ * included, so a per-draw write is all it takes.
  */
 export function bindCameraDepth(material: ShaderMaterial): void {
   const texture: IUniform<Texture | null> = { value: null };
   const projection: IUniform<Vector4> = { value: new Vector4() };
   const viewport: IUniform<Vector4> = { value: new Vector4() };
+  const region = new Vector4();
   material.uniforms[UNIFORMS.texture] = texture;
   material.uniforms[UNIFORMS.projection] = projection;
   material.uniforms[UNIFORMS.viewport] = viewport;
@@ -107,11 +124,12 @@ export function bindCameraDepth(material: ShaderMaterial): void {
       viewport.value.set(0, 0, 0, 0);
       return;
     }
+    const share = cameraDepthRegion(depth, region);
     const drawn = renderer.getCurrentViewport(viewport.value);
-    drawn.set(drawn.x, drawn.y, 1 / drawn.z, 1 / drawn.w);
+    drawn.set(drawn.x, drawn.y, share.z / drawn.z, share.w / drawn.w);
     const elements = camera.projectionMatrix.elements;
     projection.value.set(elements[10], elements[14], elements[11], elements[15]);
-    texture.value = depth;
+    texture.value = depth.texture;
   };
   (material as ShaderMaterial & { onBeforeRender: FXMaterialDrawHook }).onBeforeRender = hook;
 }

@@ -12,6 +12,7 @@ import {
   Scene,
   Texture,
   UnsignedByteType,
+  Vector2,
   Vector3,
   WebGLRenderTarget,
   type WebGLRenderer,
@@ -90,6 +91,7 @@ if (sparks !== undefined) {
 
 const depthPass = new WebGLRenderTarget(4, 4, { depthTexture: new DepthTexture(4, 4) });
 fxSetCameraDepth(camera, depthPass.depthTexture);
+fxSetCameraDepth(camera, depthPass.depthTexture, new Vector2(2, 2));
 fxSetCameraDepth(camera, undefined);
 
 const effects = new Group();

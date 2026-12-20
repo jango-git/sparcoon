@@ -1,5 +1,10 @@
 import type { FXGLSLHelperDefinition } from "./helperDefinition.js";
-import { type FXGLSLNoiseHash, type FXSeedHashComponents, tierHelperName } from "./noiseHash.js";
+import {
+  type FXGLSLNoiseHash,
+  type FXSeedHashComponents,
+  STANDARD_NOISE_HASH,
+  tierHelperName,
+} from "./noiseHash.js";
 
 /**
  * The seed hash, the GLSL twin of `src/helpers/noise/fxSeedHash.ts`: 1-4 independent [0, 1)
@@ -22,3 +27,6 @@ export function seedHashHelper(hash: FXGLSLNoiseHash): FXGLSLHelperDefinition {
     requires: { [hash.tier]: [hash.helper] },
   };
 }
+
+/** The standard tier's seed hash, which library helpers drawing their own values call. */
+export const STANDARD_SEED_HASH = seedHashHelper(STANDARD_NOISE_HASH);

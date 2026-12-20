@@ -12,4 +12,9 @@ export { FX_FBM_MAX_OCTAVES, fxFractal1, fxFractal2, fxFractal3 } from "./noise/
 export { fxSeedHash1, fxSeedHash2, fxSeedHash3, fxSeedHash4 } from "./noise/fxSeedHash.js";
 export { fxNoise1, fxNoise2, fxNoise3 } from "./noise/fxValueNoise.js";
 export { fxVoronoi2, fxVoronoi3 } from "./noise/fxVoronoiNoise.js";
-export { FX_NO_SURFACE_DISTANCE } from "./surface.js";
+export {
+  FX_NO_SURFACE_CONTACT,
+  FX_NO_SURFACE_DISTANCE,
+  FX_SCENE_DEPTH_NO_PICK,
+  FX_SCENE_DEPTH_PICK_MAX_TRIES,
+} from "./surface.js";

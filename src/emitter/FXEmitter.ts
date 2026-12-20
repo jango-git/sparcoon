@@ -668,7 +668,8 @@ export class FXEmitter extends Object3D {
    * - `"birth"`: once per particle born alive, however its birth came about (a burst, a play, a
    *   reaction).
    * - `"death"`: once per particle that dies of age or is killed by its behavior's update (`kill`).
-   *   A particle a birth overwrites in a full ring, or one {@link reset} clears, does not die.
+   *   A particle a birth overwrites in a full ring, or one {@link reset} clears, does not die. A
+   *   particle its behavior's spawn kills is neither born nor dies.
    * - `{ signal: name }`: once per update in which a live particle raises the signal `name` of its
    *   behavior ({@link particleSignals}).
    *

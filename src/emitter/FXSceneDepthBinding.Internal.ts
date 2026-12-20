@@ -1,4 +1,5 @@
 import type { WebGLRenderer } from "three";
+import { Vector4 } from "three";
 
 import {
   FX_TRANSFORM_FEEDBACK_INVERSE_VIEW_PROJECTION_UNIFORM,
@@ -6,7 +7,7 @@ import {
   FX_TRANSFORM_FEEDBACK_SCENE_DEPTH_UNIFORM,
   FX_TRANSFORM_FEEDBACK_VIEW_PROJECTION_UNIFORM,
 } from "../behaviorTransformFeedbackLayout.js";
-import { readableCameraDepth } from "../render/FXCameraDepth.Internal.js";
+import { cameraDepthRegion, readableCameraDepth } from "../render/FXCameraDepth.Internal.js";
 import { webglTextureOf } from "../render/FXDataTexture.Internal.js";
 import type { FXCameraView } from "./FXCameraView.Internal.js";
 import type { FXProgramUniform, FXProgramUniforms } from "./FXProgramUniforms.Internal.js";
@@ -18,8 +19,9 @@ import type { FXProgramUniform, FXProgramUniforms } from "./FXProgramUniforms.In
  * none.
  */
 export class FXSceneDepthBinding {
-  // The depth texel size and whether there is a depth, refilled in place.
-  private readonly depthFrame: number[] = [0, 0, 0];
+  // The depth's region, as `cameraDepthRegion` gives it, refilled in place.
+  private readonly region = new Vector4();
+  private readonly depthFrame: number[] = [0, 0, 0, 0];
 
   private constructor(
     private readonly texture: FXProgramUniform,
@@ -52,9 +54,9 @@ export class FXSceneDepthBinding {
     const gl = renderer.getContext();
     const camera = this.view.camera;
     const depth = camera === undefined ? undefined : readableCameraDepth(renderer, camera);
-    const texture = depth === undefined ? undefined : webglTextureOf(renderer, depth);
+    const texture = depth === undefined ? undefined : webglTextureOf(renderer, depth.texture);
     // Through three's state, so its texture cache stays true to the context. Without a depth the
-    // unit gets three's empty texture, and the frame's flag tells the program there is none.
+    // unit gets three's empty texture, and the all-zero frame tells the program there is none.
     renderer.state.activeTexture(gl.TEXTURE0 + unit);
     renderer.state.bindTexture(gl.TEXTURE_2D, texture ?? null);
     this.texture.set(unit);
@@ -64,11 +66,7 @@ export class FXSceneDepthBinding {
       this.frame?.set(frame);
       return;
     }
-    const { width, height } = depth.image as { width: number; height: number };
-    frame[0] = 1 / width;
-    frame[1] = 1 / height;
-    frame[2] = 1;
-    this.frame?.set(frame);
+    this.frame?.set(cameraDepthRegion(depth, this.region).toArray(frame));
     this.viewProjection?.set(this.view.viewProjection.elements);
     this.inverseViewProjection?.set(this.view.inverseViewProjection.elements);
   }

@@ -420,9 +420,10 @@ fxSetQuality("medium"); // later, if frames run long
 
 ### Scene depth
 
-Two nodes read the depth of the opaque scene a camera sees. Depth Fade fades particles out near
-its surfaces (soft particles), and Depth Sample lets GPU-simulated particles collide with them. For
-either the camera needs a depth texture of the opaque scene:
+Three nodes read the depth of the opaque scene a camera sees. Depth Fade fades particles out near
+its surfaces (soft particles), Depth Sample lets GPU-simulated particles collide with them, and
+Random Depth Point gives GPU-simulated particles a birth point on them. For each the camera needs a
+depth texture of the opaque scene:
 
 ```ts
 import { DepthTexture, Group, WebGLRenderTarget } from "three";
@@ -450,21 +451,28 @@ renderer.render(scene, camera);
   buffer or post-processing, as long as the camera's whole view fills it. The camera itself may
   draw into a part of the canvas or target through `renderer.setViewport`. Keeping the depth
   current, resizes included, is up to you.
-- Without depth, Depth Fade draws hard edges and Depth Sample finds no surface. Depth Fade also
-  draws hard edges into the target that owns the camera's depth.
+- A depth drawn into the bottom left corner of a larger texture, for example at a dynamic
+  resolution, is given with its size in texels: `fxSetCameraDepth(camera, texture, region)`, where
+  `region` is a `Vector2`. Change it in place whenever the depth is drawn at another size. Depth
+  Sample reads it with the depth of the frame before, so update it together with that depth.
+- Without depth, Depth Fade draws hard edges, Depth Sample finds no surface and Random Depth Point
+  no point. Depth Fade also draws hard edges into the target that owns the camera's depth.
 - Do not give a camera the depth of a target another camera draws the effects into.
 - Logarithmic and reversed depth buffers are not supported.
 
-Collisions with the depth have rules of their own:
+Collisions with the depth and births on it have rules of their own:
 
 - They run only in the GPU simulation, on WebGL2. On Baseline and in the CPU simulation Depth
-  Sample finds no surface.
-- A tick reads the depth of the frame rendered before it, so collisions lag one frame behind the
-  scene. Move the camera before `FXWorld.update`, not between it and `renderer.render`.
-- Only what the depth holds collides: opaque surfaces in view. Particles off screen, behind the
-  camera or more than the node's thickness behind a surface find none.
-- An emitter collides with the depth of its `camera`, the effect's `options.camera` unless changed.
-  Other cameras drawing the effect do not change it.
+  Sample finds no surface and Random Depth Point no point.
+- A tick reads the depth of the frame rendered before it, so collisions and births lag one frame
+  behind the scene. Move the camera before `FXWorld.update`, not between it and `renderer.render`.
+- Only what the depth holds counts: opaque surfaces in view. Particles off screen, behind the
+  camera or more than the node's thickness behind a surface find none, and births land only on
+  surfaces in view.
+- An emitter reads the depth of its `camera`, the effect's `options.camera` unless changed. Other
+  cameras drawing the effect do not change it.
+- Where Random Depth Point finds no point, an effect usually kills the birth. A particle killed at
+  birth is reported neither as a birth nor as a death.
 
 ### Atlases
 
