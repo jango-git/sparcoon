@@ -5,6 +5,7 @@
 export type {
   FXAttributeDecl,
   FXBehaviorArtifact,
+  FXBehaviorInterface,
   FXBufferLayout,
   FXEmitterTransform,
   FXFragmentStageSource,

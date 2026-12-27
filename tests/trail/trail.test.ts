@@ -76,7 +76,7 @@ function point(
   slot: number,
 ): { x: number; tag: number; tangentX: number; time: number } {
   const { array, stride } = trailOf(emitter).history;
-  const capacity = particlesOf(emitter).instanceCapacity;
+  const capacity = particlesOf(emitter).capacity;
   const base = (frame * capacity + slot) * stride;
   // The packed point: [x, y, z, id + 1 | 0], then [tangent x, y, z, time recorded].
   return { x: array[base], tag: array[base + 3], tangentX: array[base + 4], time: array[base + 7] };

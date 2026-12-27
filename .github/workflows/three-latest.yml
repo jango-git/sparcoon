@@ -26,7 +26,7 @@ jobs:
       - run: npm ci
       # Built with the locked types, as the package is published.
       - run: npm run build
-      - run: npm install --no-save three@latest @types/three@latest
+      - run: npm install --no-save three@latest @types/three@latest three-current@npm:three@latest
       - run: npm ls three @types/three || true
       - run: npm test
       - run: npx tsc -p tests/consumer/tsconfig.json

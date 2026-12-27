@@ -8,7 +8,7 @@ import type {
 import type { FXSlotLayout } from "../instancedParticle/FXParticleSlot.js";
 import { FXTransformFeedbackParticle } from "../instancedParticle/FXTransformFeedbackParticle.js";
 import type { GLTypeInfo } from "../instancedParticle/glTypeInfo.js";
-import type { FXParticleLayout } from "../render/FXArtifactMaterial.Internal.js";
+import type { FXParticleLayout } from "../render/FXParticleLayout.Internal.js";
 import { FXGPURibbonPoints } from "../ribbon/FXRibbonPoints.Internal.js";
 import { stripLayout } from "../strip/FXStripLayout.Internal.js";
 import { FXGPUTrailHistory } from "../trail/FXTrailHistory.Internal.js";
@@ -208,8 +208,7 @@ export class FXGPUEmitterDriver implements FXEmitterDriver {
   public endTick(deltaTime: number, transform: FXEmitterTransform): void {
     this.ticking = false;
     // Every particle slot is always processed - there is no CPU-visible live count to skip on;
-    // the render shader hides dead slots (FXArtifactMaterial.Internal.ts's
-    // projectFromModelPos degenerate-position injection).
+    // the render shader hides dead slots.
     this.simulation.tick(
       this.mesh,
       deltaTime,

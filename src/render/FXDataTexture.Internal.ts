@@ -8,7 +8,7 @@ import { gpuLimit } from "./FXGPULimits.Internal.js";
  * value per texel, in rows of up to `MAX_TEXTURE_SIZE` texels, so value `i` is texel
  * `(i % width, i / width)` - the mesh surface tables and a sorted emitter's slots and order alike.
  * They are made and uploaded with raw GL calls three's state does not see, so the caller resets it:
- * `renderer.resetState()`, or `deferStateReset` inside the world's tick.
+ * `resetThreeState`, or `deferStateReset` inside the world's tick.
  */
 
 /** Floats of an RGBA32F texel. */

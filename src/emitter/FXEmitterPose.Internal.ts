@@ -8,7 +8,7 @@ import type { FXWorldPose } from "./FXSimulationFrame.Internal.js";
 
 /**
  * @internal Where an emitter is in the world and how it moves: the `matrixWorld` of `object`, the
- * mesh of its particles, as one column-major snapshot its kernels take, with the velocity and
+ * emitter, as one column-major snapshot its kernels take, with the velocity and
  * angular velocity measured from tick to tick. An emitter asleep reads none of it, and the first
  * read after a sleep takes the pose of the previous frame as the motion baseline (see
  * {@link read}).
@@ -76,18 +76,26 @@ export class FXEmitterPose {
     if (this.slept) {
       this.slept = false;
       if (this.world.handingOutEvents) {
-        this.object.updateWorldMatrix(true, false);
+        this.updateMatrix();
         sampleMotionAsPosed(this.tracker, this.object, 0);
       } else {
         sampleMotionAsPosed(this.tracker, this.object, 0);
-        this.object.updateWorldMatrix(true, false);
+        this.updateMatrix();
       }
     } else {
-      this.object.updateWorldMatrix(true, false);
+      this.updateMatrix();
     }
     const elements = this.object.matrixWorld.elements;
     for (let index = 0; index < 16; index += 1) {
       this.worldMatrix[index] = elements[index];
+    }
+  }
+
+  /** Brings `matrixWorld` and those of the parents up to date, unless its owner writes it itself
+   *  (`matrixWorldAutoUpdate` off). */
+  private updateMatrix(): void {
+    if (this.object.matrixWorldAutoUpdate) {
+      this.object.updateWorldMatrix(true, false);
     }
   }
 }

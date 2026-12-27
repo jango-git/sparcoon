@@ -1,4 +1,4 @@
-import type { Material, Mesh } from "three";
+import type { Material } from "three";
 import { BufferGeometry, MeshBasicMaterial } from "three";
 
 import type {
@@ -16,11 +16,12 @@ import {
 } from "../coreLayout.js";
 import type { FXSlotLayout } from "../instancedParticle/FXParticleSlot.js";
 import type { GLTypeInfo } from "../instancedParticle/glTypeInfo.js";
-import type { FXParticleLayout } from "../render/FXArtifactMaterial.Internal.js";
-import { renderReadProperties } from "../render/FXArtifactMaterial.Internal.js";
 import type { FXArtifactMaterial } from "../render/FXArtifactMaterial.js";
 import type { FXPackedAttribute } from "../render/FXAttributePacking.js";
 import { floatGLSLType, packConsecutive } from "../render/FXAttributePacking.js";
+import type { FXEmitterMesh } from "../render/FXEmitterMesh.Internal.js";
+import type { FXParticleLayout } from "../render/FXParticleLayout.Internal.js";
+import { renderReadProperties } from "../render/FXParticleLayout.Internal.js";
 import type { FXParticleTextures } from "../render/FXParticleTextures.Internal.js";
 import type { FXRibbonPoints } from "../ribbon/FXRibbonPoints.Internal.js";
 import type { FXTrailHistory } from "../trail/FXTrailHistory.Internal.js";
@@ -35,7 +36,7 @@ import type { FXSortEye } from "./FXSimulationFrame.Internal.js";
  */
 export interface FXEmitterDriver {
   /** The real Three.js draw object; `FXEmitter` adds it to the scene and sets shadow flags on it. */
-  readonly mesh: Mesh;
+  readonly mesh: FXEmitterMesh;
   /** What the current render material reads off this driver's mesh: the views it binds over its
    *  own slot (never the other backend's), packed from what that render reads, and the render's
    *  unwritten reads (zero). Replaced by {@link applyRenderArtifact}; reused for the depth

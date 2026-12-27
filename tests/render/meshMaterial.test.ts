@@ -56,7 +56,7 @@ describe("VFX mesh material assembly (attribute-free)", () => {
     );
     expect(material.vertexShader).toContain("mat4 fxParticleXform = mat4(2.0);");
     expect(material.vertexShader).toContain(
-      "vec3 fxModelPos = (fxParticleXform * (fxVertexXform * vec4(position, 1.0))).xyz;",
+      "vec3 fxModelPos = (fxParticleXform * vec4(position, 1.0)).xyz;",
     );
   });
 

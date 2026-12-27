@@ -2,6 +2,7 @@ import type { Camera, Object3DEventMap, WebGLRenderer } from "three";
 
 import type {
   FXBehaviorArtifact,
+  FXBehaviorInterface,
   FXParticleKernelArtifact,
   FXRenderArtifactsByGLSLTier,
 } from "../artifact/FXArtifact.js";
@@ -83,11 +84,14 @@ export interface FXEffectEmitterSpec {
   /** What its particles are drawn with; absent when they are not drawn (the emitter shows only
    *  its trail or ribbon). */
   readonly render?: FXRenderArtifactsByGLSLTier;
-  readonly behavior: FXBehaviorArtifact;
+  /** The JS behavior artifact, or in an effect exported for WebGL2 only its interface alone where
+   *  {@link gpuBehavior} simulates the emitter. */
+  readonly behavior: FXBehaviorArtifact | FXBehaviorInterface;
   /**
    * The GPU (WebGL2, transform-feedback) behavior artifact, present only when the spawn node had
-   * "Try GPU simulation" on and the graph compiled to GLSL. `behavior` is always present as the JS
-   * fallback. {@link FXEffect} passes this on only when the renderer negotiated WebGL2.
+   * "Try GPU simulation" on and the graph compiled to GLSL. {@link FXEffect} passes this on only
+   * when the renderer negotiated WebGL2. If the GPU cannot run it, the emitter falls back to
+   * `behavior`, and without one the effect throws.
    */
   readonly gpuBehavior?: FXParticleKernelArtifact;
   readonly expectedCapacity: number;
@@ -230,7 +234,8 @@ export interface FXEffectOptions {
   /**
    * The renderer the effect draws through. `renderer.capabilities.isWebGL2` picks each emitter's
    * and mesh's `"standard"` or `"baseline"` artifact (see {@link FXRenderArtifactsByGLSLTier}).
-   * Without it the `"baseline"` artifact is used.
+   * Without it the `"baseline"` artifact is used. Required, on WebGL2, by an effect exported for
+   * WebGL2 only.
    */
   readonly renderer?: WebGLRenderer;
   /**

@@ -767,7 +767,7 @@ describe("FXEffect reactions", () => {
           {
             ...sparks,
             behavior: fieldBehavior({
-              buffers: sparks.behavior.buffers,
+              buffers: behaviorArtifact({ lifetime: 100 }).buffers,
               inherit: { stride: 2, defaults: [-1, -1] },
               spawn(fields, start, count, _bindings, _emitter, values): void {
                 inherited.push([...values]);

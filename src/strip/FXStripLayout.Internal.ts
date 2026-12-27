@@ -9,13 +9,13 @@ import type { FXSlotLayout } from "../instancedParticle/FXParticleSlot.js";
 import { coreOffsets } from "../instancedParticle/FXParticleSlot.js";
 import { FXInterleavedGLAttribute } from "../instancedParticle/FXTransformFeedbackParticle.js";
 import type { GLTypeInfo } from "../instancedParticle/glTypeInfo.js";
-import { renderReadProperties } from "../render/FXArtifactMaterial.Internal.js";
 import type {
   FXPackedAttribute,
   FXPackingField,
   FXPlacedField,
 } from "../render/FXAttributePacking.js";
 import { packConsecutive, packingOrder } from "../render/FXAttributePacking.js";
+import { renderReadProperties } from "../render/FXParticleLayout.Internal.js";
 import {
   FX_STRIP_CPU_POINT,
   FX_STRIP_CPU_TANGENT,

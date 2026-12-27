@@ -5,6 +5,7 @@ import {
   dataTextureSize,
   uploadDataTexels,
 } from "../render/FXDataTexture.Internal.js";
+import { resetThreeState } from "../render/FXDeferredStateReset.Internal.js";
 import { type FXContextLease, FXContextLeases } from "./FXContextLeases.Internal.js";
 import type { FXSurfaceTable } from "./FXSurfaceTable.Internal.js";
 
@@ -33,7 +34,7 @@ function uploadSurfaceTexture(
   const size = dataTextureSize(gl, table.texels, "FXSurfaceTexture: a surface");
   const texture = createDataTexture(gl, gl.RGBA32F, size);
   uploadDataTexels(gl, size, table.texels, table.data);
-  // Built outside the world's tick, possibly right before a draw.
-  renderer.resetState();
+  /* Built outside the world's tick, possibly right before a draw. */
+  resetThreeState(renderer);
   return texture;
 }

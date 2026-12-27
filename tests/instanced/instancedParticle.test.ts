@@ -45,7 +45,7 @@ describe("FXInstancedParticle - fixed-capacity ring", () => {
     expect(mesh.claim(3)).toEqual([{ start: 0, count: 3 }]);
     expect(mesh.instanceCount).toBe(3);
     expect(mesh.liveCount).toBe(3);
-    expect(mesh.instanceCapacity).toBe(4);
+    expect(mesh.capacity).toBe(4);
   });
 
   it("splits a claim that wraps past the end into two runs", () => {

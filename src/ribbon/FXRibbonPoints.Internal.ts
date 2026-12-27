@@ -89,7 +89,7 @@ export class FXCPURibbonPoints implements FXRibbonPoints {
     if (layout.kind !== "cpu") {
       throw new Error("FXCPURibbonPoints: expected a cpu layout");
     }
-    this.capacity = mesh.instanceCapacity;
+    this.capacity = mesh.capacity;
     this.placed = placeStripFields(layout, mesh.slot, "FXCPURibbonPoints");
     this.stride = layout.stride;
     this.array = new Float32Array((this.capacity + 1) * this.stride);

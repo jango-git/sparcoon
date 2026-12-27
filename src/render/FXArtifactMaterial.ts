@@ -1,18 +1,22 @@
 import type { Material, ShaderMaterial } from "three";
 
 import type { FXRenderArtifact } from "../artifact/FXArtifact.js";
-import type { FXMaterialSlots, FXParticleLayout } from "./FXArtifactMaterial.Internal.js";
 import {
-  advanceMaterialSlots,
-  applyArtifactUniformValues,
-  assertArtifactUniformValues,
   buildArtifactDepthMaterial,
   buildArtifactMaterial,
-  createMaterialSlots,
 } from "./FXArtifactMaterial.Internal.js";
 import type { FXDrawInputs } from "./FXDrawInputs.js";
 import { createExternalTextureBindings } from "./FXExternalTexture.Internal.js";
 import type { FXExternalTexture, FXUniformValue } from "./FXExternalTexture.js";
+import type { FXMaterialSlots } from "./FXMaterialSlots.Internal.js";
+import {
+  advanceMaterialSlots,
+  applyArtifactUniformValues,
+  assertArtifactUniformValues,
+  createMaterialSlots,
+} from "./FXMaterialSlots.Internal.js";
+import type { FXParticleLayout } from "./FXParticleLayout.Internal.js";
+import { drawsByObjectMatrix } from "./FXSimulationSpaceGLSL.Internal.js";
 import type {
   FXRibbonUniforms,
   FXStripLayout,
@@ -30,6 +34,9 @@ import {
  * The emitter owns one, calls {@link buildThreeMaterial} once, and pushes the shared clock each frame.
  */
 export class FXArtifactMaterial {
+  /** Whether its meshes draw by their own matrix, so they cannot stand away from the emitter. */
+  public readonly drawsByObjectMatrix: boolean;
+
   // This emitter's own live slots, bound by reference into every material it builds.
   private readonly slots: FXMaterialSlots;
 
@@ -42,6 +49,7 @@ export class FXArtifactMaterial {
     public readonly artifact: FXRenderArtifact,
     textures: Readonly<Record<string, FXExternalTexture>> = {},
   ) {
+    this.drawsByObjectMatrix = drawsByObjectMatrix(artifact);
     this.slots = createMaterialSlots(
       artifact,
       createExternalTextureBindings(

@@ -179,13 +179,55 @@ describe("unlit ShaderMaterial assembly", () => {
     expect(position.fragmentShader).not.toContain("#include <lights_pars_begin>");
   });
 
-  it("defaults the particle/vertex transforms to identity when the outputs are unbound", () => {
-    const { vertexShader } = assembledShaders(unlitArtifact(), varyings());
-    expect(vertexShader).toContain("mat4 fxParticleXform = mat4(1.0);");
-    expect(vertexShader).toContain("mat4 fxVertexXform = mat4(1.0);");
-    expect(vertexShader).toContain(
+  it("computes the camera distance only where the fragment code or an output reads it", () => {
+    const unread = assembledShaders(unlitArtifact(), varyings());
+    expect(unread.vertexShader + unread.fragmentShader).not.toContain("p_cameraDistance");
+    for (const render of [
+      unlitArtifact({ fragmentBody: ["float fade = p_cameraDistance;"] }),
+      unlitArtifact({ outputs: { albedo: "vec4(p_cameraDistance)" } }),
+    ]) {
+      const { vertexShader, fragmentShader } = assembledShaders(render, varyings());
+      expect(vertexShader).toContain("varying float p_cameraDistance;");
+      expect(vertexShader).toContain("p_cameraDistance = length(mvPosition.xyz);");
+      expect(fragmentShader).toContain("varying float p_cameraDistance;");
+    }
+  });
+
+  it("applies only the transforms whose outputs are bound", () => {
+    const placement = (transforms: Readonly<Record<string, string>>): string[] =>
+      assembledShaders(
+        unlitArtifact({
+          fragmentBody: ["vec3 n = geometryNormal;"],
+          outputs: { albedo: "vec4(1.0)", ...transforms },
+        }),
+        varyings(),
+      )
+        .vertexShader.split("\n")
+        .map((line) => line.trim())
+        .filter((line) =>
+          /^(mat4|vec3|mat3) fx(ParticleXform|VertexXform|ModelPos|NormalXform)/.test(line),
+        );
+
+    expect(placement({})).toEqual([
+      "vec3 fxModelPos = particleCenter + position;",
+      "mat3 fxNormalXform = mat3(1.0);",
+    ]);
+    expect(placement({ particleTransform: "mat4(2.0)" })).toEqual([
+      "mat4 fxParticleXform = mat4(2.0);",
+      "vec3 fxModelPos = particleCenter + (fxParticleXform * vec4(position, 1.0)).xyz;",
+      "mat3 fxNormalXform = mat3(fxParticleXform);",
+    ]);
+    expect(placement({ vertexTransform: "mat4(3.0)" })).toEqual([
+      "mat4 fxVertexXform = mat4(3.0);",
+      "vec3 fxModelPos = particleCenter + (fxVertexXform * vec4(position, 1.0)).xyz;",
+      "mat3 fxNormalXform = mat3(fxVertexXform);",
+    ]);
+    expect(placement({ particleTransform: "mat4(2.0)", vertexTransform: "mat4(3.0)" })).toEqual([
+      "mat4 fxParticleXform = mat4(2.0);",
+      "mat4 fxVertexXform = mat4(3.0);",
       "vec3 fxModelPos = particleCenter + (fxParticleXform * (fxVertexXform * vec4(position, 1.0))).xyz;",
-    );
+      "mat3 fxNormalXform = mat3(fxParticleXform) * mat3(fxVertexXform);",
+    ]);
   });
 
   it("emits the particleTransform/vertexTransform outputs into the vertex transform chain", () => {

@@ -29,11 +29,11 @@ import { FX_PARTICLE_ID_RANGE } from "../coreLayout.js";
 import { type FXSlotLayout, particleSlotLayout } from "../instancedParticle/FXParticleSlot.js";
 import type { FXTransformFeedbackParticle } from "../instancedParticle/FXTransformFeedbackParticle.js";
 import { deferStateReset } from "../render/FXDeferredStateReset.Internal.js";
-import { gpuLimit } from "../render/FXGPULimits.Internal.js";
 import { fxObjectInputNames } from "../surfaceTableLayout.js";
 import type { FXAgedBirths } from "./FXBirthAges.Internal.js";
 import type { FXCameraView } from "./FXCameraView.Internal.js";
 import type { FXContextLease } from "./FXContextLeases.Internal.js";
+import { kernelLimitsOf, slotMisfit, textureUnitMisfit } from "./FXKernelLimits.Internal.js";
 import { acquireKernelProgram } from "./FXKernelProgramCache.Internal.js";
 import type { FXKernelResources } from "./FXKernelResources.Internal.js";
 import {
@@ -63,9 +63,6 @@ export interface FXKernelSpawnRange {
 
 /** A birth probe's range: vertex 0 alone. */
 const PROBE_RANGE: FXKernelSpawnRange = { start: 0, count: 1 };
-
-/** WebGL's cap on a vertex attribute stride, in bytes - one particle's slot is that stride. */
-const MAX_VERTEX_STRIDE_BYTES = 255;
 
 /**
  * @internal The GPU sibling of `FXSimulationHolder`. Runs the fused spawn+update program with raw
@@ -136,7 +133,8 @@ export class FXTransformFeedbackSimulationHolder {
     const gl = this.renderer.getContext() as WebGL2RenderingContext;
     this.gl = gl;
     this.slot = particleSlotLayout(artifact.buffers);
-    assertFitsTransformFeedback(gl, this.slot);
+    const limits = kernelLimitsOf(gl);
+    assertFits(slotMisfit(this.slot, limits));
     if (artifact.sceneDepth === true && view === undefined) {
       throw new Error(
         "FXTransformFeedbackSimulationHolder: the kernel reads the scene depth - give it a view",
@@ -161,7 +159,7 @@ export class FXTransformFeedbackSimulationHolder {
     // program's own table (see FXLinkedProgram.uniforms). Last, so the checks above never wait for
     // its build.
     try {
-      assertFitsTextureUnits(gl, this.textures.length);
+      assertFits(textureUnitMisfit(this.textures.length, limits));
       this.programLease = acquireKernelProgram(gl, artifact);
     } catch (error) {
       releaseTextureSources(this.textures);
@@ -424,40 +422,14 @@ export class FXTransformFeedbackSimulationHolder {
 }
 
 /**
- * Throws when the slot `layout` does not fit this GPU: more components than interleaved transform
- * feedback captures, a slot wider than WebGL allows a vertex stride to be, or more fields than the
- * GPU has vertex inputs. Checked up front because WebGL fails nothing visible over the first -
- * `transformFeedbackVaryings` only raises a GL error, the program links without its outputs, and
- * every pass then writes nothing. The throw instead sends the emitter to its JS kernel (see
- * `FXEmitter.fromArtifacts`).
- *
- * On a conforming GPU the stride is the binding limit (255 bytes is 63 floats, under the 64
- * components WebGL2 guarantees); the component check guards a GPU that reports less anyway.
+ * Throws `misfit`, why the kernel does not fit this GPU, when there is one. Checked up front because
+ * WebGL fails nothing visible over a slot too wide - `transformFeedbackVaryings` only raises a GL
+ * error, the program links without its outputs, and every pass then writes nothing. The throw
+ * instead sends the emitter to its JS kernel (see `FXEmitter.fromArtifacts`).
  */
-function assertFitsTransformFeedback(gl: WebGL2RenderingContext, layout: FXSlotLayout): void {
-  const fail = (reason: string): never => {
-    throw new Error(`FXTransformFeedbackSimulationHolder: ${reason}`);
-  };
-  const maxComponents = gpuLimit(gl, gl.MAX_TRANSFORM_FEEDBACK_INTERLEAVED_COMPONENTS);
-  if (layout.stride > maxComponents) {
-    fail(
-      `the kernel writes ${String(layout.stride)} components per particle; this GPU's ` +
-        `transform feedback takes at most ${String(maxComponents)}`,
-    );
-  }
-  const slotBytes = layout.stride * Float32Array.BYTES_PER_ELEMENT;
-  if (slotBytes > MAX_VERTEX_STRIDE_BYTES) {
-    fail(
-      `a particle takes ${String(slotBytes)} bytes; a vertex stride is at most ` +
-        String(MAX_VERTEX_STRIDE_BYTES),
-    );
-  }
-  const maxInputs = gpuLimit(gl, gl.MAX_VERTEX_ATTRIBS);
-  if (layout.fields.length > maxInputs) {
-    fail(
-      `the kernel reads ${String(layout.fields.length)} buffers; this GPU has ` +
-        `${String(maxInputs)} vertex inputs`,
-    );
+function assertFits(misfit: string | undefined): void {
+  if (misfit !== undefined) {
+    throw new Error(`FXTransformFeedbackSimulationHolder: ${misfit}`);
   }
 }
 
@@ -511,21 +483,6 @@ interface FXKernelProgramBinding {
   }[];
   /** The textures the program reads, texture unit `i` for entry `i`. */
   readonly textures: readonly FXTextureBinding[];
-}
-
-/**
- * Throws when `units` textures (see `kernelTextureSources`) take more texture units than this
- * GPU's vertex stage has. Counted before the program is built: a sampler the driver compiles away
- * would take none, but which ones it drops is known only once the build has ended.
- */
-function assertFitsTextureUnits(gl: WebGL2RenderingContext, units: number): void {
-  const maxUnits = gpuLimit(gl, gl.MAX_VERTEX_TEXTURE_IMAGE_UNITS);
-  if (units > maxUnits) {
-    throw new Error(
-      `FXTransformFeedbackSimulationHolder: the kernel samples ${String(units)} textures; this ` +
-        `GPU's vertex stage has ${String(maxUnits)} texture units`,
-    );
-  }
 }
 
 /**

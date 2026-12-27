@@ -80,6 +80,7 @@ export class FXEmitterStrips {
   private readonly strips: { [K in FXStripKind]?: FXParticleStrip } = {};
   private readonly warned = new Set<FXStripKind>();
   private drawsWhileEmpty = false;
+  private origin: Object3D | undefined;
 
   constructor(
     private readonly owner: Object3D,
@@ -139,6 +140,7 @@ export class FXEmitterStrips {
     this.strips[kind] = next;
     if (next !== undefined) {
       next.setDrawsWhileEmpty(this.drawsWhileEmpty);
+      next.mesh.standAt(this.origin);
       // After the particles and every strip drawn before it.
       this.owner.add(next.mesh);
       for (const later of FX_STRIP_KINDS.slice(FX_STRIP_KINDS.indexOf(kind) + 1)) {
@@ -168,6 +170,15 @@ export class FXEmitterStrips {
     this.drawsWhileEmpty = value;
     for (const strip of this.all) {
       strip.setDrawsWhileEmpty(value);
+    }
+  }
+
+  /** Stands every strip's mesh, and every one replacing it later, at `origin` (see
+   *  `FXEmitterMesh.standAt`). */
+  public standAt(origin: Object3D | undefined): void {
+    this.origin = origin;
+    for (const strip of this.all) {
+      strip.mesh.standAt(origin);
     }
   }
 

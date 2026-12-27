@@ -282,8 +282,14 @@ export interface FXRenderArtifact {
  */
 export type FXGLSLRenderTier = "baseline" | "standard";
 
-/** One emitter/mesh's render artifact, precompiled once per GLSL tier the editor supports. */
-export type FXRenderArtifactsByGLSLTier = Readonly<Record<FXGLSLRenderTier, FXRenderArtifact>>;
+/**
+ * One emitter/mesh's render artifact, precompiled once per GLSL tier the effect is exported for.
+ * An effect exported for WebGL2 only has no `baseline`.
+ */
+export interface FXRenderArtifactsByGLSLTier {
+  readonly baseline?: FXRenderArtifact;
+  readonly standard: FXRenderArtifact;
+}
 
 /**
  * The app's assets a kernel samples, by the binding of the JS kernel or the sampler uniform of the
@@ -321,12 +327,24 @@ export type FXKernelResourceField =
 export type FXSignalReporter = (slot: number, signal: number) => void;
 
 /**
+ * What an emitter needs to know of its behavior whichever backend simulates it. All that an effect
+ * exported for WebGL2 only carries for an emitter its GPU kernel simulates.
+ */
+export interface FXBehaviorInterface {
+  /** The space its particles are simulated in; absent => `"world"`. */
+  readonly simulationSpace?: FXSimulationSpace;
+  /** number, or Float32Array (a curve LUT). */
+  readonly bindings: Record<string, FXValueSlot<number | Float32Array>>;
+  /** What its newborns take from a dying particle; absent when nothing (`stride` 0). The emitter's
+   *  GPU kernel, when it has one, reads the same layout. */
+  readonly inherit?: FXInheritLayout;
+}
+
+/**
  * Behavior half of an emitted effect: authored spawn/update functions mutating the particle slots,
  * plus the slot's layout and live bindings. Its math helpers come from `sparcoon/helpers`.
  */
-export interface FXBehaviorArtifact extends FXKernelResourceNames {
-  /** The space its particles are simulated in; absent => `"world"`. */
-  readonly simulationSpace?: FXSimulationSpace;
+export interface FXBehaviorArtifact extends FXBehaviorInterface, FXKernelResourceNames {
   /**
    * The particle slot: its fields back to back in this order (`slotLayout`), core `position` and
    * `lifecycle` included - the layout `spawn`/`update` index by literal offsets, and every field the
@@ -334,11 +352,6 @@ export interface FXBehaviorArtifact extends FXKernelResourceNames {
    * the same order as the emitter's GPU kernel's `buffers`.
    */
   readonly buffers: readonly FXBufferLayout[];
-  /** number, or Float32Array (a curve LUT). */
-  readonly bindings: Record<string, FXValueSlot<number | Float32Array>>;
-  /** What its newborns take from a dying particle; absent when nothing (`stride` 0). The emitter's
-   *  GPU kernel, when it has one, reads the same layout. */
-  readonly inherit?: FXInheritLayout;
   /**
    * The names of the signals its `update` raises, a signal's index in this list being the number
    * `update` hands its `signal` reporter. Absent when it raises none.
@@ -393,12 +406,18 @@ export interface FXBehaviorArtifact extends FXKernelResourceNames {
   ): void;
 }
 
+/** @internal Whether `behavior` can simulate on the CPU. */
+export function isBehaviorArtifact(behavior: FXBehaviorInterface): behavior is FXBehaviorArtifact {
+  return "update" in behavior;
+}
+
 /**
  * GPU behavior half of an effect: one fused GLSL ES 3.00 vertex program that spawns and updates in
  * a single draw, branching on the runtime-supplied spawn range (uniform names in
  * `behaviorTransformFeedbackLayout.ts`). Transform feedback cannot read and write one buffer in a
  * pass, so spawn and update are not split. Present only when the graph opted into GPU simulation.
- * Every emitter also has the JS {@link FXBehaviorArtifact}.
+ * An emitter also has the JS {@link FXBehaviorArtifact}, unless the effect is exported for WebGL2
+ * only.
  */
 export interface FXParticleKernelArtifact extends FXKernelResourceNames {
   readonly vertexSource: string;

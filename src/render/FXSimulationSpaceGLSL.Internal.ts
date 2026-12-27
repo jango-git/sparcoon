@@ -1,4 +1,4 @@
-import type { FXRenderArtifact } from "../artifact/FXArtifact.js";
+import type { FXRenderArtifact, FXRenderProgram } from "../artifact/FXArtifact.js";
 import { simulationSpaceOf } from "../emitter/FXSimulationFrame.Internal.js";
 
 /**
@@ -47,6 +47,28 @@ const EMITTER: FXSimulationSpaceGLSL = {
 /** The GLSL of `render`'s simulation space. */
 export function simulationSpaceGLSL(render: FXRenderArtifact): FXSimulationSpaceGLSL {
   return simulationSpaceOf(render) === "emitter" ? EMITTER : WORLD;
+}
+
+/**
+ * Whether `render` draws by the matrix of the object it is drawn with: its particle data is in the
+ * emitter's space, or its graph reads `modelMatrix` on the GPU.
+ */
+export function drawsByObjectMatrix(render: FXRenderArtifact): boolean {
+  return (
+    simulationSpaceOf(render) === "emitter" ||
+    readsModelMatrix(render.color) ||
+    (render.shadow !== undefined && readsModelMatrix(render.shadow))
+  );
+}
+
+function readsModelMatrix({ vertex, fragment, outputs }: FXRenderProgram): boolean {
+  return [
+    ...vertex.helperFunctions,
+    ...vertex.body,
+    ...fragment.helperFunctions,
+    ...fragment.body,
+    ...Object.values(outputs),
+  ].some((code) => /\bmodelMatrix\b/.test(code));
 }
 
 /**

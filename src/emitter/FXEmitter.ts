@@ -1,13 +1,15 @@
-import type { Camera, Mesh, WebGLRenderer } from "three";
+import type { Camera, WebGLRenderer } from "three";
 import { Matrix4, Object3D, Vector3 } from "three";
 
 import type {
   FXBehaviorArtifact,
+  FXBehaviorInterface,
   FXEmitterTransform,
   FXParticleKernelArtifact,
   FXRenderArtifact,
   FXSimulationSpace,
 } from "../artifact/FXArtifact.js";
+import { isBehaviorArtifact } from "../artifact/FXArtifact.js";
 import type { FXSlotLayout } from "../instancedParticle/FXParticleSlot.js";
 import {
   acquireGeometrySource,
@@ -32,6 +34,7 @@ import {
 import { FXArtifactMaterial } from "../render/FXArtifactMaterial.js";
 import { flushStateResets } from "../render/FXDeferredStateReset.Internal.js";
 import { createDrawFrame, type FXDrawFrame } from "../render/FXDrawFrame.Internal.js";
+import type { FXEmitterMesh } from "../render/FXEmitterMesh.Internal.js";
 import type { FXUniformValue } from "../render/FXExternalTexture.js";
 import type { FXRenderBudget } from "../render/FXRenderBudget.js";
 import { FXEmitterStrips } from "../strip/FXEmitterStrips.Internal.js";
@@ -40,11 +43,10 @@ import { FX_STRIP_KINDS, type FXStripKind, type FXStripOptions } from "../strip/
 import { FXWorld } from "../world/FXWorld.js";
 import type { FXApplyRenderArtifactOptions } from "./FXApplyRenderArtifactOptions.js";
 import type { FXBirthAges } from "./FXBirthAges.Internal.js";
-import { playBirthAges, spreadBirthAges } from "./FXBirthAges.Internal.js";
+import { type FXBirthOrigin, FXBirthSchedule } from "./FXBirthSchedule.Internal.js";
 import { FXCameraView } from "./FXCameraView.Internal.js";
 import type {
   FXApplyValues,
-  FXEmissionBasis,
   FXEmitterBurstOptions,
   FXEmitterOptions,
   FXEmitterPlayOptions,
@@ -79,7 +81,7 @@ import { FXJSEmitterDriver } from "./FXJSEmitterDriver.Internal.js";
 import { type FXKernelResources, kernelResourcesOf } from "./FXKernelResources.Internal.js";
 import type { FXLinkedProgram } from "./FXLinkedProgram.Internal.js";
 import { FXParticleEventChannel } from "./FXParticleEventChannel.Internal.js";
-import { assertValidRateCurve, type FXRateCurve, meanRateMultiplier } from "./FXRateCurve.js";
+import { assertValidRateCurve } from "./FXRateCurve.js";
 import {
   FXSimulationFrame,
   type FXSortEye,
@@ -87,18 +89,35 @@ import {
   simulationSpaceOf,
 } from "./FXSimulationFrame.Internal.js";
 
+/** What simulates an emitter on the CPU. */
+interface FXCPUSimulation {
+  readonly behavior: FXBehaviorArtifact;
+  readonly resources: FXKernelResources;
+}
+
+/** What simulates an emitter on the GPU. */
+interface FXGPUSimulation {
+  readonly kernel: FXParticleKernelArtifact;
+  readonly renderer: WebGLRenderer;
+  readonly resources: FXKernelResources;
+}
+
+/** What simulates an emitter: the GPU first, when it has a kernel and a renderer, with the CPU to
+ *  fall back to, unless its behavior has no CPU simulation. */
+type FXPreparedSimulation =
+  | { readonly cpu: FXCPUSimulation; readonly gpu: FXGPUSimulation | undefined }
+  | { readonly cpu: undefined; readonly gpu: FXGPUSimulation };
+
 /**
  * @internal What {@link FXEmitter.prepare} checked and read: the inputs of an emitter that
  * {@link FXEmitter.build} builds.
  */
-export interface FXPreparedEmitter {
-  readonly behavior: FXBehaviorArtifact;
+export type FXPreparedEmitter = FXPreparedSimulation & {
+  readonly simulationSpace: FXSimulationSpace;
   readonly options: FXFromArtifactsOptions;
   readonly capacity: number;
   readonly defaultInherited: Float32Array;
-  readonly resources: FXKernelResources;
-  readonly gpuResources: FXKernelResources;
-}
+};
 
 /**
  * A particle emitter: one instanced draw. A behavior artifact simulates the particles and a render
@@ -142,16 +161,8 @@ export class FXEmitter extends Object3D {
   // Filled in place for each material each tick (see advanceMaterial).
   private readonly drawFrame: FXDrawFrame = createDrawFrame();
 
-  private nextHandler = 0;
-  // The schedule - what will spawn later: delayed bursts and plays, each with its handler. `stop`
-  // cancels it; `loopTimeline` cancels the part that follows this emitter's pose (no `origin`).
-  private readonly pendingBursts: {
-    handler: number;
-    count: number;
-    delay: number;
-    origin: FXBirthOrigin | undefined;
-  }[] = [];
-  private readonly activePlays: FXActivePlay[] = [];
+  /** Its delayed bursts and its plays. */
+  private readonly schedule = new FXBirthSchedule();
   // Births that are due and wait for this emitter's tick to seed them, in call order - the only way
   // particles are born (see tick). Not cancellable: only `reset` drops them.
   private readonly dueBirths: FXDueBirth[] = [];
@@ -175,6 +186,8 @@ export class FXEmitter extends Object3D {
   private readonly eventChannels: readonly FXParticleEventChannel[];
   // This tick's births at a pose other than its own, seeded after its pass (reused per tick).
   private readonly birthsElsewhere: FXDueBirth[] = [];
+  /** What each tick hands the schedule, filled in place. */
+  private readonly scheduleTick = { deltaTime: 0, speed: 0, spawnScale: 1 };
 
   private sortingAccumulator = 0;
   /** The quality level of the latest tick. */
@@ -218,7 +231,7 @@ export class FXEmitter extends Object3D {
     this.cameraView = cameraView;
     this.defaultInherited = defaultInherited;
     this.simulation = new FXSimulationFrame(simulationSpace);
-    this.pose = new FXEmitterPose(driver.mesh, world);
+    this.pose = new FXEmitterPose(this, world);
     this.stripBirth = {
       transform: this.simulation.tickPose,
       inherited: defaultInherited,
@@ -335,7 +348,16 @@ export class FXEmitter extends Object3D {
     return this.driver.programs;
   }
 
-  private get mesh(): Mesh {
+  /** @internal Whether anything this emitter draws takes its place from the emitter's matrix, so
+   *  three can only order it where the emitter stands. */
+  public get drawsByOwnMatrix(): boolean {
+    return (
+      this.particleDraw?.material.drawsByObjectMatrix === true ||
+      this.strips.all.some((strip) => strip.artifactMaterial.drawsByObjectMatrix)
+    );
+  }
+
+  private get mesh(): FXEmitterMesh {
     return this.driver.mesh;
   }
 
@@ -358,7 +380,7 @@ export class FXEmitter extends Object3D {
    * @throws When an option is invalid, or an asset is missing or cannot be read.
    */
   public static prepare(
-    behavior: FXBehaviorArtifact,
+    behavior: FXBehaviorInterface,
     options: FXFromArtifactsOptions,
     subject: string,
   ): FXPreparedEmitter {
@@ -405,56 +427,39 @@ export class FXEmitter extends Object3D {
       meshes: options.meshes ?? {},
       volumes: options.volumes ?? {},
     };
-    return {
-      behavior,
-      options,
-      capacity,
-      defaultInherited,
-      resources: kernelResourcesOf(behavior, assets, subject),
-      gpuResources:
-        options.gpuKernel === undefined
-          ? {}
-          : kernelResourcesOf(options.gpuKernel, assets, subject),
-    };
+    const { gpuKernel, renderer } = options;
+    const gpu =
+      gpuKernel === undefined || renderer === undefined
+        ? undefined
+        : {
+            kernel: gpuKernel,
+            renderer,
+            resources: kernelResourcesOf(gpuKernel, assets, subject),
+          };
+    const common = { simulationSpace: space, options, capacity, defaultInherited };
+    if (isBehaviorArtifact(behavior)) {
+      const cpu = { behavior, resources: kernelResourcesOf(behavior, assets, subject) };
+      return { ...common, cpu, gpu };
+    }
+    if (gpu === undefined) {
+      throw new Error(`${subject} has no CPU simulation, so it needs a gpuKernel and a renderer`);
+    }
+    return { ...common, cpu: undefined, gpu };
   }
 
   /**
    * @internal Builds the emitter `prepared` describes into `world`. What can still throw here comes
-   * from the artifacts themselves, and a throw releases what was built.
+   * from the artifacts themselves, or from a GPU that cannot hold the kernel of an emitter with no
+   * CPU simulation, and a throw releases what was built.
    */
   public static build(prepared: FXPreparedEmitter, world: FXWorld): FXEmitter {
-    const { behavior, options, capacity, defaultInherited, resources, gpuResources } = prepared;
+    const { options, simulationSpace } = prepared;
     const cameraView = readsSceneDepth(options) ? new FXCameraView() : undefined;
     const draw = particleDrawOf(options.particles, options.textures, options.geometries ?? {});
 
-    // The one place this emitter's backend is chosen, ever (never switched mid-playback). A GPU
-    // that cannot hold the kernel (its slot, texture units or resources) falls back to the
-    // mandatory JS artifact in place. A program the driver rejects is known only once it has
-    // built, after this choice: that simulation then runs no pass (see simulationFailure).
-    let driver: FXEmitterDriver | undefined;
-    if (options.gpuKernel !== undefined && options.renderer !== undefined) {
-      try {
-        driver = new FXGPUEmitterDriver({
-          kernel: options.gpuKernel,
-          renderer: options.renderer,
-          draw,
-          capacity,
-          resources: gpuResources,
-          poses: world.objectPoses,
-          view: cameraView,
-          sorted: options.sort !== undefined,
-          simulationSpace: simulationSpaceOf(behavior),
-        });
-      } catch (error) {
-        console.warn(
-          "FXEmitter: GPU (transform-feedback) behavior setup failed at runtime; falling back " +
-            "to the JS behavior artifact for this emitter.",
-          error,
-        );
-      }
-    }
+    let driver: FXEmitterDriver;
     try {
-      driver ??= new FXJSEmitterDriver(behavior, draw, capacity, resources, world.objectPoses);
+      driver = createDriver(prepared, draw, cameraView, world);
     } catch (error) {
       releaseParticleDraw(draw);
       throw error;
@@ -469,9 +474,9 @@ export class FXEmitter extends Object3D {
         options,
         world,
         deviceLimits(options.renderer),
-        defaultInherited,
+        prepared.defaultInherited,
         cameraView,
-        simulationSpaceOf(behavior),
+        simulationSpace,
       );
     } catch (error) {
       destroyDriver(driver, draw);
@@ -505,24 +510,14 @@ export class FXEmitter extends Object3D {
     if (!this.onRendering(deltaTime)) {
       return;
     }
-    // The pose the tick read: the particles' mesh's, and each strip's own.
+    // The parents' matrices are this tick's already (the tick read the emitter's pose).
+    this.mesh.updateWorldMatrix(false, false);
     if (this.particleDraw !== undefined) {
-      this.advanceMaterial(
-        this.particleDraw.material,
-        deltaTime,
-        elapsedTime,
-        this.pose.latest.worldMatrix,
-      );
+      this.advanceMaterial(this.particleDraw.material, deltaTime, elapsedTime);
     }
     for (const strip of this.strips.all) {
-      // Its parents' matrices are this tick's already (the tick read the emitter's pose).
       strip.mesh.updateWorldMatrix(false, false);
-      this.advanceMaterial(
-        strip.artifactMaterial,
-        deltaTime,
-        elapsedTime,
-        strip.mesh.matrixWorld.elements,
-      );
+      this.advanceMaterial(strip.artifactMaterial, deltaTime, elapsedTime);
     }
   }
 
@@ -536,8 +531,7 @@ export class FXEmitter extends Object3D {
     this.world.unregisterObject(this);
 
     // Drop scheduled work so nothing references the driver's buffers after teardown.
-    this.pendingBursts.length = 0;
-    this.activePlays.length = 0;
+    this.schedule.clear();
     this.dueBirths.length = 0;
     for (const channel of this.eventChannels) {
       channel.destroy();
@@ -579,22 +573,18 @@ export class FXEmitter extends Object3D {
     if (this.destroyed) {
       return DEAD_HANDLER;
     }
-    const handler = this.nextHandler++;
     const origin = options.origin === undefined ? undefined : this.birthOrigin(options.origin);
     const born =
       (options.scaleByQuality ?? true) ? Math.max(1, Math.round(count * this.spawnScale())) : count;
-
-    if (delay <= 0) {
-      this.dueBirths.push({
-        count: born,
-        matrix: origin === undefined ? [...this.pose.now().worldMatrix] : undefined,
-        origin,
-      });
-    } else {
-      this.pendingBursts.push({ handler, count: born, delay, origin });
+    if (delay > 0) {
+      return this.schedule.addBurst(born, delay, origin);
     }
-
-    return handler;
+    this.dueBirths.push({
+      count: born,
+      matrix: origin === undefined ? [...this.pose.now().worldMatrix] : undefined,
+      origin,
+    });
+    return this.schedule.takeHandler();
   }
 
   /**
@@ -640,22 +630,15 @@ export class FXEmitter extends Object3D {
     if (this.destroyed) {
       return DEAD_HANDLER;
     }
-    const handler = this.nextHandler++;
-
-    this.activePlays.push({
-      handler,
+    return this.schedule.addPlay({
       rate,
       over,
       duration,
       rateCurve: options.rateCurve,
-      elapsed: 0,
-      accumulator: 0,
       delay: options.delay ?? 0,
       origin: options.origin === undefined ? undefined : this.birthOrigin(options.origin),
       scaled: options.scaleByQuality ?? true,
     });
-
-    return handler;
   }
 
   /**
@@ -724,34 +707,20 @@ export class FXEmitter extends Object3D {
   }
 
   /**
-   * Stops an active play or pending burst by handler; stops all when called with no arguments.
+   * Stops an active play or pending burst by handler; stops all when called with no arguments. An
+   * undelayed burst is due already, so there is nothing left of it to stop.
    * @returns `true` if anything was stopped.
    */
   public stop(handler?: number): boolean {
     if (this.destroyed) {
       return false;
     }
-    if (handler === undefined) {
-      const hadAnything = this.pendingBursts.length > 0 || this.activePlays.length > 0;
-      this.pendingBursts.length = 0;
-      this.activePlays.length = 0;
-      return hadAnything;
+    if (handler !== undefined) {
+      return this.schedule.cancel(handler);
     }
-    // An undelayed burst is due already (dueBirths): there is nothing left of it to cancel.
-
-    const burstIndex = this.pendingBursts.findIndex((b) => b.handler === handler);
-    if (burstIndex !== -1) {
-      this.pendingBursts.splice(burstIndex, 1);
-      return true;
-    }
-
-    const playIndex = this.activePlays.findIndex((play) => play.handler === handler);
-    if (playIndex !== -1) {
-      this.activePlays.splice(playIndex, 1);
-      return true;
-    }
-
-    return false;
+    const hadAnything = !this.schedule.isEmpty;
+    this.schedule.clear();
+    return hadAnything;
   }
 
   /**
@@ -809,6 +778,14 @@ export class FXEmitter extends Object3D {
     this.updateVisibility();
   }
 
+  /** @internal Has three order the particles and the strips as if the emitter stood at `origin`,
+   *  or where it does (`undefined`, and always when {@link drawsByOwnMatrix}). */
+  public orderAt(origin: Object3D | undefined): void {
+    const place = this.drawsByOwnMatrix ? undefined : origin;
+    this.mesh.standAt(place);
+    this.strips.standAt(place);
+  }
+
   /** @internal Ends what {@link startWarmUp} started: its meshes draw what they hold again. */
   public finishWarmUp(): void {
     if (this.destroyed || !this.warmingUp) {
@@ -828,8 +805,7 @@ export class FXEmitter extends Object3D {
     if (this.destroyed) {
       return;
     }
-    this.pendingBursts.length = 0;
-    this.activePlays.length = 0;
+    this.schedule.clear();
     this.dueBirths.length = 0;
     for (const channel of this.eventChannels) {
       channel.clear();
@@ -852,8 +828,7 @@ export class FXEmitter extends Object3D {
     if (this.destroyed) {
       return;
     }
-    removeWhere(this.pendingBursts, (pending) => pending.origin === undefined);
-    removeWhere(this.activePlays, (play) => play.origin === undefined);
+    this.schedule.clearFollowing();
     this.pose.forgetMotion();
   }
 
@@ -1015,17 +990,16 @@ export class FXEmitter extends Object3D {
     material.applyUniformValues(withoutExternalUniforms(render, this.appliedUniforms));
   }
 
-  /** This tick's draw inputs for one of this emitter's materials, drawn with `modelMatrix`. */
+  /** This tick's draw inputs for one of this emitter's materials. */
   private advanceMaterial(
     material: FXArtifactMaterial,
     deltaTime: number,
     elapsedTime: number,
-    modelMatrix: ArrayLike<number>,
   ): void {
     const frame = this.drawFrame;
     frame.time = elapsedTime;
     frame.deltaTime = deltaTime;
-    frame.modelMatrix = modelMatrix;
+    frame.modelMatrix = this.pose.latest.worldMatrix;
     frame.simulationMatrix = this.simulation.simulationMatrix;
     frame.simulationMotion = this.simulation.simulationMotion;
     const motion = this.simulation.tickPose;
@@ -1093,68 +1067,15 @@ export class FXEmitter extends Object3D {
     }
     this.dueBirths.length = 0;
 
-    for (let i = this.pendingBursts.length - 1; i >= 0; i--) {
-      const pending = this.pendingBursts[i];
-      pending.delay -= deltaTime;
-
-      if (pending.delay <= 0) {
-        this.pendingBursts.splice(i, 1);
-        this.spawnScheduled(pending.count, pending.origin, simulated);
-      }
-    }
-
     // The distance the emitter's world position travels per second this tick, for plays over
     // distance: the motion sampled above, so a reset or a loop's jump counts as no travel.
     const velocity = transform.velocity;
-    const speed = Math.hypot(velocity[0], velocity[1], velocity[2]);
-
-    // The births of plays that emitted through the tick before as well, at this tick's pose: born
-    // through the tick, not at its end, so they spread along the way the emitter came (see
-    // FXBirthAges). Gathered and seeded last, as one run - the tail of the GPU pass - so two such
-    // plays in one tick share an even spread (`sweptAges` undefined) instead of each its own.
-    let sweptCount = 0;
-    let sweptAges: FXBirthAges | undefined;
-
-    for (let i = this.activePlays.length - 1; i >= 0; i--) {
-      const play = this.activePlays[i];
-      const clock = advancePlayClock(play, deltaTime);
-      if (clock === undefined) {
-        continue;
-      }
-      const { previousElapsed, emitDeltaTime, expired } = clock;
-      const carried = play.accumulator;
-      const rate =
-        playRateOver(play, previousElapsed, emitDeltaTime) * (play.scaled ? this.spawnScale() : 1);
-      const gained = rate * (play.over === "distance" ? speed * emitDeltaTime : emitDeltaTime);
-      play.accumulator += gained;
-      const particlesToSpawn = Math.floor(play.accumulator);
-
-      if (particlesToSpawn > 0) {
-        play.accumulator -= particlesToSpawn;
-        // A play's first emitting tick is born at its end: where the emitter stood the tick
-        // before is no way it came while this play emitted - a host moves an emitter into place
-        // and starts it.
-        if (play.origin === undefined && previousElapsed > 0) {
-          sweptAges =
-            sweptCount === 0 ? playBirthAges(carried, gained, emitDeltaTime, deltaTime) : undefined;
-          sweptCount += particlesToSpawn;
-        } else {
-          this.spawnScheduled(particlesToSpawn, play.origin, simulated);
-        }
-      }
-
-      if (expired) {
-        this.activePlays.splice(i, 1);
-      }
-    }
-
-    if (sweptCount > 0) {
-      this.seed(
-        sweptCount,
-        simulated,
-        this.defaultInherited,
-        sweptAges ?? spreadBirthAges(sweptCount, deltaTime),
-      );
+    this.scheduleTick.deltaTime = deltaTime;
+    this.scheduleTick.speed = Math.hypot(velocity[0], velocity[1], velocity[2]);
+    this.scheduleTick.spawnScale = this.spawnScale();
+    const swept = this.schedule.advance(this.scheduleTick, this.spawnScheduled);
+    if (swept !== undefined) {
+      this.seed(swept.count, simulated, this.defaultInherited, swept.ages);
     }
 
     this.driver.endTick(deltaTime, simulated);
@@ -1175,12 +1096,13 @@ export class FXEmitter extends Object3D {
    * shows only while its next particle will be born there.
    */
   private recordStrips(deltaTime: number): void {
-    const emitting = this.activePlays.some((play) => play.origin === undefined && play.delay <= 0);
     this.stripFrame.deltaTime = deltaTime;
-    this.stripFrame.birth = emitting ? this.stripBirth : undefined;
+    this.stripFrame.birth = this.schedule.emitsFromPose ? this.stripBirth : undefined;
     this.strips.record(this.stripFrame);
   }
 
+  /** Births `count` particles. A run with `ages` is the tail of the GPU pass, so it is a tick's
+   *  last. */
   private seed(
     count: number,
     transform: FXEmitterTransform,
@@ -1207,9 +1129,7 @@ export class FXEmitter extends Object3D {
   }
 
   private hasScheduledBirths(): boolean {
-    return (
-      this.dueBirths.length > 0 || this.pendingBursts.length > 0 || this.activePlays.length > 0
-    );
+    return this.dueBirths.length > 0 || !this.schedule.isEmpty;
   }
 
   // Every particle was already past `maxLifetime` a tick ago - a whole tick, so a float32 age that
@@ -1230,19 +1150,15 @@ export class FXEmitter extends Object3D {
     this.settled = true;
   }
 
-  // A scheduled spawn (a delayed burst expiring, a play's accumulator) inside a tick: at the
-  // tick's pose right away, or at its origin after the tick's pass.
-  private spawnScheduled(
-    count: number,
-    origin: FXBirthOrigin | undefined,
-    transform: FXEmitterTransform,
-  ): void {
+  /** A scheduled spawn (a delayed burst expiring, a play's accumulator) inside a tick: at the tick's
+   *  pose right away, or at its origin after the tick's pass. */
+  private readonly spawnScheduled = (count: number, origin: FXBirthOrigin | undefined): void => {
     if (origin === undefined) {
-      this.seed(count, transform, this.defaultInherited);
+      this.seed(count, this.simulation.tickPose, this.defaultInherited);
     } else {
       this.birthsElsewhere.push({ count, matrix: undefined, origin });
     }
-  }
+  };
 
   // A birth at `origin`, copied at the call: the pose it spawns from - this emitter's, moved to the
   // origin's position and turned and scaled to its rotation and scale where it has them, with the
@@ -1301,20 +1217,8 @@ export class FXEmitter extends Object3D {
    */
   private runOutHiddenSchedule(deltaTime: number): void {
     this.dueBirths.length = 0;
-    if (deltaTime <= 0) {
-      return;
-    }
-    for (let i = this.pendingBursts.length - 1; i >= 0; i -= 1) {
-      const pending = this.pendingBursts[i];
-      pending.delay -= deltaTime;
-      if (pending.delay <= 0) {
-        this.pendingBursts.splice(i, 1);
-      }
-    }
-    for (let i = this.activePlays.length - 1; i >= 0; i -= 1) {
-      if (advancePlayClock(this.activePlays[i], deltaTime)?.expired === true) {
-        this.activePlays.splice(i, 1);
-      }
+    if (deltaTime > 0) {
+      this.schedule.skip(deltaTime);
     }
   }
 
@@ -1395,6 +1299,47 @@ function particleDrawOf(
   };
 }
 
+/**
+ * The backend of a prepared emitter, never switched mid-playback. A GPU that cannot hold the kernel
+ * (its slot, texture units or resources) leaves it to the CPU simulation, and the error is the
+ * caller's when there is none. A program the driver rejects is known only once it has built, after
+ * this choice: that simulation then runs no pass (see `simulationFailure`).
+ */
+function createDriver(
+  { cpu, gpu, options, capacity, simulationSpace }: FXPreparedEmitter,
+  draw: FXParticleDraw | undefined,
+  view: FXCameraView | undefined,
+  world: FXWorld,
+): FXEmitterDriver {
+  const { objectPoses: poses } = world;
+  const sorted = options.sort !== undefined;
+  const onGPU = (simulation: FXGPUSimulation): FXEmitterDriver =>
+    new FXGPUEmitterDriver({
+      ...simulation,
+      draw,
+      capacity,
+      poses,
+      view,
+      sorted,
+      simulationSpace,
+    });
+  if (cpu === undefined) {
+    return onGPU(gpu);
+  }
+  if (gpu !== undefined) {
+    try {
+      return onGPU(gpu);
+    } catch (error) {
+      console.warn(
+        "FXEmitter: GPU (transform-feedback) behavior setup failed at runtime; falling back " +
+          "to the JS behavior artifact for this emitter.",
+        error,
+      );
+    }
+  }
+  return new FXJSEmitterDriver(cpu.behavior, draw, capacity, cpu.resources, poses);
+}
+
 /** Destroys `driver` and what it drew with, `draw`: a geometry that goes with this draw is
  *  disposed with the driver's own, so three frees the GPU buffers of both. */
 function destroyDriver(driver: FXEmitterDriver, draw: FXParticleDraw | undefined): void {
@@ -1411,67 +1356,6 @@ function releaseParticleDraw(draw: FXParticleDraw | undefined): void {
 const DEAD_HANDLER = -1;
 
 const NO_OP = (): void => undefined;
-
-/** A play the emitter runs: what {@link FXEmitter.play} started, and how far it has got. */
-interface FXActivePlay {
-  readonly handler: number;
-  readonly rate: number;
-  readonly over: FXEmissionBasis;
-  readonly duration: number;
-  readonly rateCurve: FXRateCurve | undefined;
-  elapsed: number;
-  accumulator: number;
-  delay: number;
-  readonly origin: FXBirthOrigin | undefined;
-  /** Whether the quality level thins its rate (`FXEmitterPlayOptions.scaleByQuality`). */
-  readonly scaled: boolean;
-}
-
-/** The mean rate of `play` over the `emitDeltaTime` seconds of it that follow `previousElapsed`. */
-function playRateOver(play: FXActivePlay, previousElapsed: number, emitDeltaTime: number): number {
-  if (play.rateCurve === undefined) {
-    return play.rate;
-  }
-  const from = previousElapsed / play.duration;
-  const to = (previousElapsed + emitDeltaTime) / play.duration;
-  return play.rate * meanRateMultiplier(play.rateCurve, from, to);
-}
-
-/** One tick of a play's clock (see {@link advancePlayClock}), reused for every play. */
-const playClock = { previousElapsed: 0, emitDeltaTime: 0, expired: false };
-
-/**
- * Moves `play`'s clock on by a tick of `deltaTime`: its delay first, then its elapsed time.
- * `undefined` while it is still delayed. Otherwise its elapsed time before the tick, how long it
- * emitted in the tick, and whether it ran out. On its last tick it emits only for the slice inside
- * its duration, so the last fraction and the accumulator remainder still spawn.
- */
-function advancePlayClock(play: FXActivePlay, deltaTime: number): typeof playClock | undefined {
-  let effectiveDeltaTime = deltaTime;
-  if (play.delay > 0) {
-    play.delay -= deltaTime;
-    if (play.delay > 0) {
-      return undefined;
-    }
-    effectiveDeltaTime = -play.delay;
-    play.delay = 0;
-  }
-  const previousElapsed = play.elapsed;
-  play.elapsed += effectiveDeltaTime;
-  playClock.previousElapsed = previousElapsed;
-  playClock.expired = play.elapsed >= play.duration;
-  playClock.emitDeltaTime = playClock.expired
-    ? Math.max(0, play.duration - previousElapsed)
-    : effectiveDeltaTime;
-  return playClock;
-}
-
-/** A birth from somewhere else than the emitter's pose: its full pose, and what it inherits. Only
- *  such a birth inherits from a particle - one at the emitter's pose takes the defaults. */
-interface FXBirthOrigin {
-  readonly pose: FXWorldPose;
-  readonly inherited: Float32Array;
-}
 
 /** A birth that is due: `count` particles from the emitter's pose at the call (`matrix`, the tick
  *  supplies its motion), or from an origin. */
@@ -1490,14 +1374,6 @@ function sameMatrix(a: readonly number[], b: readonly number[]): boolean {
     }
   }
   return true;
-}
-
-function removeWhere<T>(items: T[], predicate: (item: T) => boolean): void {
-  for (let i = items.length - 1; i >= 0; i -= 1) {
-    if (predicate(items[i])) {
-      items.splice(i, 1);
-    }
-  }
 }
 
 /**

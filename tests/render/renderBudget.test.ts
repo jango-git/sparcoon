@@ -8,9 +8,11 @@ import {
   buildArtifactDepthMaterial,
   buildArtifactMaterial,
   buildMeshArtifactMaterial,
+} from "../../src/render/FXArtifactMaterial.Internal";
+import {
   createMaterialSlots,
   type FXMaterialSlots,
-} from "../../src/render/FXArtifactMaterial.Internal";
+} from "../../src/render/FXMaterialSlots.Internal";
 import {
   FX_RENDER_BUDGET_MINIMUMS,
   fxEmitterRenderBudget,
@@ -124,8 +126,8 @@ function slot(...fields: { name: string; stride: number }[]): { name: string; st
 
 describe("fxEmitterRenderBudget", () => {
   it("counts an unlit emitter: three's three attributes plus one per packed view", () => {
-    // Fragment varyings: p_uv (vec2), p_cameraDistance (float), vFogDepth (float) - one vec2 row,
-    // the floats in its free half. The surface frame reads nothing, so it adds no varying.
+    // Fragment varyings: p_uv (vec2) and vFogDepth (float), in one row. The surface frame and the
+    // camera distance are not read, so they add none.
     expect(fxEmitterRenderBudget(unlitArtifact(), slot())).toMatchObject({
       attributes: 5,
       varyingVectors: 1,

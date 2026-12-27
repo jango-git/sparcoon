@@ -1,5 +1,4 @@
 import type { IUniform, ShaderMaterial } from "three";
-import { UniformsLib, UniformsUtils } from "three";
 
 import type { FXRenderArtifact, FXRenderProgram } from "../artifact/FXArtifact.js";
 import {
@@ -10,26 +9,17 @@ import {
 } from "../coreLayout.js";
 import type { GLTypeInfo } from "../instancedParticle/glTypeInfo.js";
 import type { FXStripKind } from "../strip/FXStripOptions.js";
-import {
-  bindUniforms,
-  colorFragmentTail,
-  colorMaterial,
-  fragmentReadProperties,
-  FX_FRAGMENT_MODEL_MATRIX,
-  FX_FRAME_UNIFORM_DECLARATIONS,
-  type FXMaterialSlots,
-  graphVaryings,
-  outputOrDefault,
-  programCacheKey,
-  surfaceFrame,
-  unpackStatements,
-  viewType,
-} from "./FXArtifactMaterial.Internal.js";
 import type { FXPackedAttribute } from "./FXAttributePacking.js";
 import { floatGLSLType } from "./FXAttributePacking.js";
-import { cameraDepthFunctions } from "./FXCameraDepth.Internal.js";
-import { externalSamplingFunctions } from "./FXExternalTexture.Internal.js";
 import { isLitArtifact } from "./FXLightingIntrinsics.Internal.js";
+import {
+  buildColorMaterial,
+  FX_ALPHA_HASH_POSITION,
+  type FXMaterialHost,
+  outputOrDefault,
+} from "./FXMaterialShader.Internal.js";
+import type { FXMaterialSlots } from "./FXMaterialSlots.Internal.js";
+import { fragmentReadProperties, unpackStatements, viewType } from "./FXParticleLayout.Internal.js";
 import { simulationSpaceGLSL } from "./FXSimulationSpaceGLSL.Internal.js";
 
 // Trail material path: one ribbon segment per (history frame, particle slot) instance, compiled
@@ -455,11 +445,7 @@ function buildStripMaterial(
   strip: FXStripShader,
 ): ShaderMaterial {
   const program = render.color;
-  const renderMode = render.options?.renderMode ?? "blending";
   const context = `build${strip.kind === "trail" ? "Trail" : "Ribbon"}ArtifactMaterial`;
-  if (!("albedo" in program.outputs)) {
-    throw new Error(`${context}: render artifact has no 'albedo' output`);
-  }
   if (isLitArtifact(render)) {
     throw new Error(`${context}: a ${strip.kind} is unlit - its graph calls lighting`);
   }
@@ -474,92 +460,58 @@ function buildStripMaterial(
   if (surfaceReads.normal || surfaceReads.tangent) {
     throw new Error(`${context}: a ${strip.kind} has no surface normal or tangent`);
   }
+  return buildColorMaterial(render, slots, () => stripHost(render, layout, strip), {
+    name: strip.name,
+    cacheKey: `fx-${strip.kind}-${layout.kind}`,
+  });
+}
+
+/**
+ * A strip's segment as a material host. Its vertex goes to one side of the path, across both the
+ * joint direction and the direction to the camera, by half the `width` output. `p_uv` runs along
+ * the strip from its head (0) to its tail (1), and across it. A point with no joint (the first or
+ * the last of a path) faces its own segment.
+ */
+function stripHost(
+  render: FXRenderArtifact,
+  layout: FXStripLayout,
+  strip: FXStripShader,
+): FXMaterialHost {
+  const program = render.color;
   const space = simulationSpaceGLSL(render);
-  const frame = surfaceFrame(surfaceReads, false, space);
-  const width = outputOrDefault(program.outputs, "width", "0.1");
   const properties = declareStripProperties(program, layout);
   const attributes = stripLayoutAttributes(layout, strip.kind);
-  const sharedDeclarations = [
-    "varying vec2 p_uv;",
-    FX_FRAME_UNIFORM_DECLARATIONS,
-    "varying float p_cameraDistance;",
-    frame.varyings,
-  ];
-
-  const vertexShader = [
-    FX_CORE_PARTICLE_DEFINES,
-    ...attributes.declarations,
-    ...sharedDeclarations,
-    ...strip.declarations,
-    properties.vertexDeclarations,
-    graphVaryings(program),
-    program.vertex.uniformDeclarations.join("\n"),
-    program.vertex.helperFunctions.join("\n"),
-    "#include <common>",
-    "#include <fog_pars_vertex>",
-    ...strip.helpers,
-    "void main() {",
-    "float fxStripT = position.x;",
-    "float fxStripSide = position.y;",
-    ...attributes.unpack,
-    ...strip.prologue,
-    properties.assignments,
-    // Along the strip from its head (0) to its tail (1), and across it (0 -> 1).
-    "p_uv = vec2(fxStripU, fxStripSide * 0.5 + 0.5);",
-    program.vertex.body.join("\n"),
-    `float fxStripWidth = ${width};`,
-    "vec3 fxStripDirection = fxStripPosB - fxStripPosA;",
-    // A point with no joint (the first or last point of a path) faces its own segment.
-    "if (dot(fxStripTangent, fxStripTangent) < 1e-12) { fxStripTangent = fxStripDirection; }",
-    `vec3 fxStripAcross = cross(fxStripTangent, ${space.toCamera("PARTICLE_POSITION")});`,
-    "float fxStripAcrossLength = length(fxStripAcross);",
-    "bool fxStripVisible = fxStripLinked && dot(fxStripDirection, fxStripDirection) > 1e-12 && fxStripAcrossLength > 1e-10;",
-    "fxStripAcross = fxStripVisible ? fxStripAcross / fxStripAcrossLength : vec3(0.0);",
-    "vec3 fxModelPos = PARTICLE_POSITION + fxStripAcross * (fxStripSide * 0.5 * fxStripWidth);",
-    frame.vertex,
-    `vec4 mvPosition = ${space.toView} * vec4(fxModelPos, 1.0);`,
-    "p_cameraDistance = length(mvPosition.xyz);",
-    "gl_Position = projectionMatrix * mvPosition;",
-    "if (!fxStripVisible) { gl_Position = vec4(2.0, 2.0, 2.0, 1.0); }",
-    "#ifdef USE_ALPHAHASH",
-    "  vPosition = fxModelPos;",
-    "#endif",
-    "#include <fog_vertex>",
-    "}",
-  ].join("\n");
-
-  const fragmentShader = [
-    FX_FRAGMENT_MODEL_MATRIX,
-    FX_CORE_PARTICLE_DEFINES,
-    ...sharedDeclarations,
-    properties.fragmentDeclarations,
-    graphVaryings(program),
-    program.fragment.uniformDeclarations.join("\n"),
-    externalSamplingFunctions(slots.external),
-    cameraDepthFunctions(render),
-    program.fragment.helperFunctions.join("\n"),
-    "#include <common>",
-    "#include <alphahash_pars_fragment>",
-    "#include <fog_pars_fragment>",
-    "void main() {",
-    frame.fragment,
-    program.fragment.body.join("\n"),
-    ...colorFragmentTail(program, renderMode),
-    "}",
-  ].join("\n");
-
-  const uniforms: Record<string, IUniform> = { ...UniformsUtils.clone(UniformsLib.fog) };
-  bindUniforms(uniforms, slots);
-  Object.assign(uniforms, strip.uniforms);
-
-  return colorMaterial({
-    render,
-    name: strip.name,
-    uniforms,
-    vertexShader,
-    fragmentShader,
-    renderMode,
-    lit: false,
-    cacheKey: `fx-${strip.kind}-${layout.kind}_${programCacheKey(render, program, slots.external)}`,
-  });
+  return {
+    vertexDeclarations: [FX_CORE_PARTICLE_DEFINES, ...attributes.declarations],
+    fragmentDeclarations: [FX_CORE_PARTICLE_DEFINES],
+    vertexVaryings: [...strip.declarations, properties.vertexDeclarations],
+    fragmentVaryings: [properties.fragmentDeclarations],
+    vertexFunctions: strip.helpers,
+    vertexPrologue: [
+      "float fxStripT = position.x;",
+      "float fxStripSide = position.y;",
+      ...attributes.unpack,
+      ...strip.prologue,
+      properties.assignments,
+      "p_uv = vec2(fxStripU, fxStripSide * 0.5 + 0.5);",
+    ],
+    placement: () => [
+      `float fxStripWidth = ${outputOrDefault(program.outputs, "width", "0.1")};`,
+      "vec3 fxStripDirection = fxStripPosB - fxStripPosA;",
+      "if (dot(fxStripTangent, fxStripTangent) < 1e-12) { fxStripTangent = fxStripDirection; }",
+      `vec3 fxStripAcross = cross(fxStripTangent, ${space.toCamera("PARTICLE_POSITION")});`,
+      "float fxStripAcrossLength = length(fxStripAcross);",
+      "bool fxStripVisible = fxStripLinked && dot(fxStripDirection, fxStripDirection) > 1e-12 && fxStripAcrossLength > 1e-10;",
+      "fxStripAcross = fxStripVisible ? fxStripAcross / fxStripAcrossLength : vec3(0.0);",
+      "vec3 fxModelPos = PARTICLE_POSITION + fxStripAcross * (fxStripSide * 0.5 * fxStripWidth);",
+    ],
+    projection: [
+      `vec4 mvPosition = ${space.toView} * vec4(fxModelPos, 1.0);`,
+      "gl_Position = projectionMatrix * mvPosition;",
+      "if (!fxStripVisible) { gl_Position = vec4(2.0, 2.0, 2.0, 1.0); }",
+      ...FX_ALPHA_HASH_POSITION,
+    ],
+    shadowPosition: space.centerToWorld("PARTICLE_POSITION"),
+    uniforms: strip.uniforms,
+  };
 }

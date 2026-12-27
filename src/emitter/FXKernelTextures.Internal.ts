@@ -1,11 +1,12 @@
 import type { WebGLRenderer } from "three";
 
-import type { FXValueSlot } from "../artifact/FXArtifact.js";
+import type { FXParticleKernelArtifact, FXValueSlot } from "../artifact/FXArtifact.js";
 import {
   createDataTexture,
   dataTextureSize,
   uploadDataTexels,
 } from "../render/FXDataTexture.Internal.js";
+import { resetThreeState } from "../render/FXDeferredStateReset.Internal.js";
 import { FX_BONE_TEXELS, fxObjectInputNames } from "../surfaceTableLayout.js";
 import type { FXCameraView } from "./FXCameraView.Internal.js";
 import { type FXContextLease, FXContextLeases } from "./FXContextLeases.Internal.js";
@@ -60,6 +61,31 @@ export function kernelTextureSources(
   return sources;
 }
 
+/** What {@link kernelTextureUnits} reads of a kernel. */
+export type FXKernelTextureNeeds = Pick<
+  FXParticleKernelArtifact,
+  | "meshSurfaces"
+  | "objectSurfaces"
+  | "skinnedSurfaces"
+  | "volumes"
+  | "movingSurfaces"
+  | "sceneDepth"
+>;
+
+/** @internal How many textures {@link kernelTextureSources} gives for `kernel`, from the artifact
+ *  alone. */
+export function kernelTextureUnits(kernel: FXKernelTextureNeeds): number {
+  const skinned = Object.keys(kernel.skinnedSurfaces ?? {});
+  const moving = new Set(kernel.movingSurfaces);
+  const tables = [kernel.meshSurfaces, kernel.objectSurfaces, kernel.volumes].reduce(
+    (sum, names) => sum + Object.keys(names ?? {}).length,
+    skinned.length,
+  );
+  const bones = skinned.length + skinned.filter((name) => moving.has(name)).length;
+  return tables + bones + (kernel.sceneDepth === true ? 1 : 0);
+}
+
+/** @internal Releases every one of `sources`. */
 export function releaseTextureSources(sources: readonly FXTextureSource[]): void {
   for (const source of sources) {
     source.release();
@@ -186,7 +212,7 @@ function boneTextureSource(
   const size = dataTextureSize(gl, texels, "FXObjectPose: the bone matrices");
   const lease = boneTextures.acquire(gl, bones, () => {
     const texture = createDataTexture(gl, gl.RGBA32F, size);
-    renderer.resetState();
+    resetThreeState(renderer);
     return { texture, uploaded: -1 };
   });
   return samplerSource(

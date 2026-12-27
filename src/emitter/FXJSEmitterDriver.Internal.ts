@@ -13,7 +13,7 @@ import { FXInstancedParticle } from "../instancedParticle/FXInstancedParticle.js
 import type { FXSlotLayout } from "../instancedParticle/FXParticleSlot.js";
 import type { GLTypeInfo } from "../instancedParticle/glTypeInfo.js";
 import { warnInDevelopment } from "../miscellaneous/asserts.js";
-import type { FXParticleLayout } from "../render/FXArtifactMaterial.Internal.js";
+import type { FXParticleLayout } from "../render/FXParticleLayout.Internal.js";
 import { FXCPURibbonPoints } from "../ribbon/FXRibbonPoints.Internal.js";
 import { stripLayout } from "../strip/FXStripLayout.Internal.js";
 import { FXCPUTrailHistory } from "../trail/FXTrailHistory.Internal.js";
@@ -111,7 +111,7 @@ export class FXJSEmitterDriver implements FXEmitterDriver {
   }
 
   public get particleCapacity(): number {
-    return this.mesh.instanceCapacity;
+    return this.mesh.capacity;
   }
 
   public get canSpawn(): boolean {
@@ -188,7 +188,7 @@ export class FXJSEmitterDriver implements FXEmitterDriver {
       this.warnedAboutOverflow = true;
       warnInDevelopment(
         "FXEmitter: a birth overwrote a live particle (or a burst exceeded the ring) - the " +
-          `emitter's capacity (${String(this.mesh.instanceCapacity)}) is smaller than its spawn ` +
+          `emitter's capacity (${String(this.mesh.capacity)}) is smaller than its spawn ` +
           "rate x maximum lifetime, so particles die early. See particleOverflowCount.",
       );
     }
@@ -340,7 +340,7 @@ export class FXJSEmitterDriver implements FXEmitterDriver {
   }
 
   private allocatePositionsBeforeUpdate(): void {
-    const size = this.mesh.instanceCapacity * FX_CORE_POSITION_STRIDE;
+    const size = this.mesh.capacity * FX_CORE_POSITION_STRIDE;
     if (this.positionsBeforeUpdate.length !== size) {
       this.positionsBeforeUpdate = new Float32Array(size);
     }

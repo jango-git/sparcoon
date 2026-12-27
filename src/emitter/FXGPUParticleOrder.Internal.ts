@@ -15,7 +15,7 @@ import {
   prepareDataUpload,
   threeTextureOf,
 } from "../render/FXDataTexture.Internal.js";
-import { deferStateReset } from "../render/FXDeferredStateReset.Internal.js";
+import { deferStateReset, resetThreeState } from "../render/FXDeferredStateReset.Internal.js";
 import {
   FX_PARTICLE_SLOTS_GLSL,
   FX_PARTICLE_SLOTS_UNIFORM,
@@ -165,7 +165,7 @@ export class FXGPUParticleOrder {
     this.writeSlotsInTurn();
     this.attachOrder();
     /* Built outside the world's tick, possibly right before a draw. */
-    renderer.resetState();
+    resetThreeState(renderer);
     const measured = simulationSpace === "emitter";
     this.programLease = rankPrograms.acquire(
       gl,

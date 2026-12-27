@@ -290,6 +290,7 @@ export class FXObjectPoses {
   /** Each pose, by the binding of its surface. */
   public readonly byName: Readonly<Record<string, FXObjectPose>>;
   private readonly claims: {
+    readonly name: string;
     readonly mesh: Mesh;
     readonly pose: FXObjectPose;
     readonly follows: boolean;
@@ -314,7 +315,7 @@ export class FXObjectPoses {
       if (follows) {
         pose.follow();
       }
-      this.claims.push({ mesh: resource.mesh, pose, follows });
+      this.claims.push({ name, mesh: resource.mesh, pose, follows });
       poses[name] = pose;
     }
     this.byName = poses;
@@ -322,7 +323,7 @@ export class FXObjectPoses {
 
   /** Whether the kernel reads the velocity of the surface `name`. */
   public follows(name: string): boolean {
-    return this.claims.some((claim) => claim.follows && this.byName[name] === claim.pose);
+    return this.claims.some((claim) => claim.follows && claim.name === name);
   }
 
   /** Gives the poses up. A second call is a no-op. */

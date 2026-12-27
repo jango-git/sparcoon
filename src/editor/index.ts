@@ -100,6 +100,10 @@ export {
   packedVectors,
 } from "../render/FXRenderBudget.js";
 
+// Whether a GPU kernel fits the least every WebGL2 GPU offers, so the editor can tell when an emitter
+// needs no CPU simulation beside it.
+export { type FXKernelNeeds, fxKernelRunsOnEveryGPU } from "../emitter/FXKernelLimits.Internal.js";
+
 // Attribute packing: the order the editor lays a particle slot out in (packingOrder), how a slot
 // lies in memory (slotLayout - the offsets a JS kernel bakes in), and how the runtime groups any
 // layout into vertex attributes (packConsecutive) - one implementation both sides use, so a

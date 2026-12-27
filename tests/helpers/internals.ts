@@ -1,6 +1,7 @@
 import type { Mesh, ShaderMaterial } from "three";
 
 import type { FXEffect } from "../../src/effect/FXEffect";
+import type { FXParameterDrive } from "../../src/effect/FXParameterDrive.Internal";
 import type { FXEmitter } from "../../src/emitter/FXEmitter";
 import type { FXInstancedParticle } from "../../src/instancedParticle/FXInstancedParticle";
 import type { FXTransformFeedbackParticle } from "../../src/instancedParticle/FXTransformFeedbackParticle";
@@ -149,10 +150,9 @@ export function driveEmitterValues(
   values: Map<string, number>,
 ): void {
   const internals = effect as unknown as {
-    emitters: readonly unknown[];
-    driveEmitterValues(entry: unknown, values: Map<string, number>): void;
+    emitters: readonly { readonly parameters: FXParameterDrive }[];
   };
-  internals.driveEmitterValues(internals.emitters[index], values);
+  internals.emitters[index].parameters.drive(values);
 }
 
 /** How many objects (emitters, meshes) `world` ticks. */

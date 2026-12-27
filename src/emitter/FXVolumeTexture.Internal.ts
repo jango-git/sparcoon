@@ -1,6 +1,7 @@
 import type { WebGLRenderer } from "three";
 
 import { prepareDataUpload } from "../render/FXDataTexture.Internal.js";
+import { resetThreeState } from "../render/FXDeferredStateReset.Internal.js";
 import { gpuLimit } from "../render/FXGPULimits.Internal.js";
 import { type FXContextLease, FXContextLeases } from "./FXContextLeases.Internal.js";
 import type { FXVolumeTable } from "./FXVolumeTable.Internal.js";
@@ -59,7 +60,7 @@ function uploadVolumeTexture(
     gl.UNSIGNED_BYTE,
     table.bytes,
   );
-  // Built outside the world's tick, possibly right before a draw.
-  renderer.resetState();
+  /* Built outside the world's tick, possibly right before a draw. */
+  resetThreeState(renderer);
   return texture;
 }

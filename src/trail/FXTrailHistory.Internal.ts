@@ -120,7 +120,7 @@ export class FXCPUTrailHistory implements FXTrailHistory {
     if (layout.kind !== "cpu") {
       throw new Error("FXCPUTrailHistory: expected a cpu trail layout");
     }
-    this.capacity = mesh.instanceCapacity;
+    this.capacity = mesh.capacity;
     const capacity = this.capacity;
     this.placed = placeStripFields(layout, mesh.slot, "FXCPUTrailHistory");
     const stride = layout.stride;

@@ -20,7 +20,7 @@ import {
 } from "../../src/coreLayout";
 import { coreOffsets, particleSlotLayout } from "../../src/instancedParticle/FXParticleSlot";
 import type { GLTypeInfo } from "../../src/instancedParticle/glTypeInfo";
-import type { FXParticleLayout } from "../../src/render/FXArtifactMaterial.Internal";
+import type { FXParticleLayout } from "../../src/render/FXParticleLayout.Internal";
 import type { FieldBuffers, FieldUpdate } from "./slots";
 import { fieldBehavior } from "./slots";
 

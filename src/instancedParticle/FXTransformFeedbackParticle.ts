@@ -1,13 +1,7 @@
 import type { BufferGeometry, Material } from "three";
-import { InstancedBufferGeometry, Mesh } from "three";
 
 import type { FXPackedAttribute } from "../render/FXAttributePacking.js";
-import {
-  attachBaseGeometry,
-  detachBaseGeometry,
-  disposeBorrowingGeometry,
-  remountParticleViews,
-} from "./FXMeshGeometry.Internal.js";
+import { FXParticleMesh } from "./FXParticleMesh.Internal.js";
 import type { FXSlotLayout } from "./FXParticleSlot.js";
 
 /**
@@ -58,11 +52,7 @@ export class FXInterleavedGLAttribute {
  * shader's age test hides dead ones. Before the first birth, and after {@link drop}, nothing is
  * drawn.
  */
-export class FXTransformFeedbackParticle extends Mesh {
-  public readonly capacity: number;
-
-  public readonly slot: FXSlotLayout;
-  private readonly instancedGeometry: InstancedBufferGeometry;
+export class FXTransformFeedbackParticle extends FXParticleMesh {
   private readonly gl: WebGL2RenderingContext;
 
   // `currentIndex` is which half of the pair is the valid, renderable side; the other is what the
@@ -76,11 +66,8 @@ export class FXTransformFeedbackParticle extends Mesh {
   private currentIndex: 0 | 1 = 0;
   // The slot the next birth takes, mod capacity: the same cursor as `FXInstancedParticle`'s.
   private cursor = 0;
-  // The views bound over the current half - the current render's (see `particleLayout`).
-  private views: readonly FXPackedAttribute[] = [];
   /** Whether a slot was claimed since the last drop, from when on every slot is drawn. */
   private claimed = false;
-  private drawsWhileEmpty = false;
 
   constructor(
     gl: WebGL2RenderingContext,
@@ -90,18 +77,8 @@ export class FXTransformFeedbackParticle extends Mesh {
     material: Material,
     baseGeometry: BufferGeometry,
   ) {
-    const instancedGeometry = new InstancedBufferGeometry();
-    attachBaseGeometry(instancedGeometry, baseGeometry);
-
-    super(instancedGeometry, material);
-
-    this.frustumCulled = false;
+    super(slot, capacity, material, baseGeometry);
     this.gl = gl;
-    this.instancedGeometry = instancedGeometry;
-    this.capacity = capacity;
-    this.slot = slot;
-    this.instancedGeometry.instanceCount = 0;
-
     // WebGL zero-fills a new buffer: every slot reads as dead (age 0 >= lifetime 0).
     this.slotBuffers = [this.gl.createBuffer(), this.gl.createBuffer()];
     this.zeroSlotBuffers();
@@ -116,14 +93,9 @@ export class FXTransformFeedbackParticle extends Mesh {
     return this.cursor;
   }
 
-  /**
-   * Sets whether the geometry draws one slot while none was claimed since the last drop. That
-   * slot is zero, so dead and clipped like every dead one, and nothing shows, but the draw
-   * happens. Off by default.
-   */
-  public setDrawsWhileEmpty(value: boolean): void {
-    this.drawsWhileEmpty = value;
-    this.syncDrawnInstances();
+  /** Every slot once one was claimed: the material clips the dead ones. */
+  protected override get occupiedSlots(): number {
+    return this.claimed ? this.capacity : 0;
   }
 
   /** The half a transform-feedback pass reads as its input - last pass's result. */
@@ -179,7 +151,7 @@ export class FXTransformFeedbackParticle extends Mesh {
    */
   public swapBuffers(): void {
     this.currentIndex = this.currentIndex === 0 ? 1 : 0;
-    this.mountViews(this.views);
+    this.remountViews();
   }
 
   /**
@@ -205,35 +177,9 @@ export class FXTransformFeedbackParticle extends Mesh {
     this.syncDrawnInstances();
   }
 
-  /**
-   * Swaps the mounted material, base geometry and views in place for a render-only structural edit -
-   * the state buffers and `capacity` are left completely untouched, so playback never resets; only
-   * the views bound over them follow the new render's reads.
-   */
-  public replaceMaterialAndBaseGeometry(
-    material: Material,
-    baseGeometry: BufferGeometry,
-    views: readonly FXPackedAttribute[],
-  ): void {
-    detachBaseGeometry(this.instancedGeometry);
-    attachBaseGeometry(this.instancedGeometry, baseGeometry);
-
-    this.mountViews(views);
-
-    // The mounted material IS disposable here (unlike the base geometry attributes above) - it was
-    // built exclusively for this mesh, never shared.
-    (this.material as Material | undefined)?.dispose();
-    this.material = material;
-  }
-
-  /**
-   * Disposes the instanced geometry, the currently mounted material and every raw buffer this
-   * instance owns. `withBase` says its base geometry goes with it (see
-   * `disposeBorrowingGeometry`).
-   */
-  public destroy(withBase: boolean): void {
-    disposeBorrowingGeometry(this.instancedGeometry, withBase);
-    (this.material as Material | undefined)?.dispose();
+  /** Disposes the mesh (see {@link FXParticleMesh.destroy}) and every raw buffer it owns. */
+  public override destroy(withBase: boolean): void {
+    super.destroy(withBase);
     for (const buffer of this.slotBuffers) {
       this.gl.deleteBuffer(buffer);
     }
@@ -244,24 +190,15 @@ export class FXTransformFeedbackParticle extends Mesh {
     }
   }
 
-  /** Binds `views` over the current half, in place of the views bound so far. */
-  private mountViews(views: readonly FXPackedAttribute[]): void {
-    const buffer = this.readBuffer();
-    remountParticleViews(
-      this.instancedGeometry,
-      this.views,
-      views,
-      (view) =>
-        new FXInterleavedGLAttribute(
-          this.gl,
-          buffer,
-          view.components,
-          view.offset,
-          this.slot.stride,
-          this.capacity,
-        ),
+  protected override viewAttribute(view: FXPackedAttribute): FXInterleavedGLAttribute {
+    return new FXInterleavedGLAttribute(
+      this.gl,
+      this.readBuffer(),
+      view.components,
+      view.offset,
+      this.slot.stride,
+      this.capacity,
     );
-    this.views = views;
   }
 
   // Reallocating is the cheapest zero-fill: WebGL guarantees a new data store reads as zeros.
@@ -272,15 +209,5 @@ export class FXTransformFeedbackParticle extends Mesh {
       this.gl.bufferData(this.gl.ARRAY_BUFFER, bytes, this.gl.DYNAMIC_DRAW);
     }
     this.gl.bindBuffer(this.gl.ARRAY_BUFFER, null);
-  }
-
-  /** Every slot once one was claimed (the material clips dead ones), else none, or the first,
-   *  zero and so dead, while drawsWhileEmpty. */
-  private syncDrawnInstances(): void {
-    if (this.claimed) {
-      this.instancedGeometry.instanceCount = this.capacity;
-    } else {
-      this.instancedGeometry.instanceCount = this.drawsWhileEmpty ? 1 : 0;
-    }
   }
 }

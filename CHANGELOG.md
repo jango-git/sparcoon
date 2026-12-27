@@ -5,6 +5,34 @@ Every notable change to sparcoon, as it affects a game playing effects exported 
 major is 0, a minor release may change what an exported effect is made of, and an effect plays only
 on the minor it was built for - after such an update, re-export every effect.
 
+## 0.29.1 - 2026-12-27
+
+### Added
+
+- Effects exported for WebGL2 only play. Such an effect has no WebGL1 shaders, and no CPU simulation
+  for the emitters simulated on the GPU, so its module is smaller. It requires `options.renderer`
+  with a WebGL2 context, and creating it without one throws an error.
+
+### Changed
+
+- Particles and meshes cost less for every vertex: a particle or vertex transform the effect does
+  not set is no longer computed.
+- Particles, trails and ribbons no longer compute the distance to the camera in effects that do not
+  read it.
+
+### Fixed
+
+- On three r184 and later, updating part of a texture with `copyTextureToTexture` or
+  `addUpdateRange` no longer waits for the graphics driver after effects with GPU simulation have
+  ticked.
+- Creating an effect whose GPU simulation is sorted or reads a mesh surface or a volume no longer
+  drops the render target set on the renderer.
+- Blended emitters of an effect spawned with `spawnAt` no longer swap their draw order as the camera
+  moves. They draw in the order the editor lists them in. See
+  [Spawning at a point](README.md#spawning-at-a-point) for the emitters this does not cover.
+- Blended trails and ribbons no longer swap their draw order with the emitter's particles as the
+  camera turns. They draw after the particles.
+
 ## 0.29.0 - 2026-12-21
 
 ### Added

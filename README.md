@@ -63,9 +63,12 @@ Every effect above plays on the [examples page](https://jango-git.github.io/spar
 | Bundler  | Vite, webpack, Rollup, esbuild             |
 | JS level | ES2020                                     |
 
-- Every effect carries shaders for two tiers, Standard (WebGL2) and Baseline (WebGL1). The runtime
+- An effect carries shaders for two tiers, Standard (WebGL2) and Baseline (WebGL1). The runtime
   picks the tier by the renderer. An emitter simulates on the GPU if the device supports it, and on
   the CPU otherwise. three dropped WebGL1 in 0.163, so a WebGL1 device needs three 0.157-0.162.
+- An effect exported for WebGL2 only carries the Standard tier alone, and no CPU simulation for the
+  emitters simulated on the GPU. Creating one without `renderer`, or with a WebGL1 renderer, throws
+  an error.
 - `WebGPURenderer` is not supported. An effect given one, or drawn by one, throws an error. If the
   bundler maps `three` to `three/webgpu`, the import of sparcoon fails, because that build has no
   `UniformsLib`. To ask for WebGPU support, open an
@@ -110,8 +113,8 @@ function frame(deltaSeconds: number): void {
 A whole page that plays the editor's presets this way is in [examples](examples/).
 
 `renderer` is needed to select the shader tier and for GPU simulation. Without it the effect runs on
-Baseline and the CPU. An effect with depth sorting or with collisions against the scene's depth
-requires `camera`.
+Baseline and the CPU, and an effect exported for WebGL2 only throws an error. An effect with depth
+sorting or with collisions against the scene's depth requires `camera`.
 
 ## Lifecycle
 
@@ -199,6 +202,13 @@ shot.spawnAt({
 - three orders transparent objects by the position of the object, so every spawn of the effect is
   ordered against other effects as if it stood where the effect does. Where that shows, set the
   effect's `renderOrder`.
+- The blended emitters of the effect draw in the order the editor lists them in, wherever each
+  stands in the effect. An emitter that simulates in its own space or whose shaders read World
+  Matrix is still ordered by where it stands, so an effect with two of those at different points can
+  change its order as the camera moves. The order holds until `play()` or `stop()`. In a playing
+  effect every emitter is ordered by where it stands.
+- Each emitter draws the particles of all spawns at once, so where two spawns overlap on screen,
+  every particle of a later emitter covers those of an earlier one, the nearer spawn's included.
 - An effect that cannot be spawned at a point throws on the first call. It must have no VFX mesh,
   no value track and no play without end or over distance. An emitter that moves on the timeline can burst
   but not play, and one with a ribbon bursts only whole sections of it. The error names the

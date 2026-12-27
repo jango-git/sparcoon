@@ -1,7 +1,6 @@
-import type { Mesh } from "three";
-
 import type { FXRenderArtifact } from "../artifact/FXArtifact.js";
 import { FXArtifactMaterial } from "../render/FXArtifactMaterial.js";
+import type { FXEmitterMesh } from "../render/FXEmitterMesh.Internal.js";
 import type { FXExternalTexture } from "../render/FXExternalTexture.js";
 import type { FXRenderBudget } from "../render/FXRenderBudget.js";
 import {
@@ -104,7 +103,7 @@ export class FXTrail implements FXParticleStrip {
     );
   }
 
-  public get mesh(): Mesh {
+  public get mesh(): FXEmitterMesh {
     return this.strip.mesh;
   }
 

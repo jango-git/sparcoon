@@ -17,10 +17,9 @@ import {
   buildArtifactMaterial,
   buildMeshArtifactDepthMaterial,
   buildMeshArtifactMaterial,
-  createMaterialSlots,
-  type FXMaterialSlots,
 } from "./FXArtifactMaterial.Internal.js";
 import type { FXExternalTextureBinding } from "./FXExternalTexture.Internal.js";
+import { createMaterialSlots, type FXMaterialSlots } from "./FXMaterialSlots.Internal.js";
 import type { FXParticleTextures } from "./FXParticleTextures.Internal.js";
 import {
   buildRibbonArtifactMaterial,
@@ -460,8 +459,8 @@ export function fxEmitterRenderBudget(
  * The heaviest particle material a render graph's code fixes only `surfaceReads`, `lightingIntrinsics`
  * (empty: unlit) and `externalSlots` of: heaviest over what is set outside the graph's code -
  * alpha-hashed and casting a shadow, since the render mode and the shadow flags change the
- * material, not the compiled graph - with none of the graph's own code, varyings or numeric
- * uniforms.
+ * material, not the compiled graph - and reading the camera distance, with none of the graph's own
+ * code, varyings or numeric uniforms.
  */
 function heaviestMaterialBudget(
   surfaceReads: FXSurfaceReads,
@@ -476,7 +475,7 @@ function heaviestMaterialBudget(
       // An external texture is sampled in the fragment stage (see `fxExternalSampleFunction`).
       uniformDeclarations: externalSlots.map((name) => `uniform sampler2D ${name};`),
       helperFunctions: [],
-      body: [],
+      body: ["float fxDistance = p_cameraDistance;"],
       particleReads: noReads,
       surfaceReads,
     },

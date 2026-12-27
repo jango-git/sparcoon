@@ -1,22 +1,11 @@
 import type { BufferGeometry, Material } from "three";
-import {
-  InstancedBufferGeometry,
-  InstancedInterleavedBuffer,
-  InterleavedBufferAttribute,
-  Mesh,
-  StreamDrawUsage,
-} from "three";
+import { InstancedInterleavedBuffer, InterleavedBufferAttribute, StreamDrawUsage } from "three";
 
 import { FX_AGE, FX_LIFETIME, FX_POSITION_X, FX_POSITION_Y, FX_POSITION_Z } from "../coreLayout.js";
 import type { FXSortEye } from "../emitter/FXSimulationFrame.Internal.js";
 import type { FXPackedAttribute } from "../render/FXAttributePacking.js";
 import { markRange } from "../render/FXBufferUpload.Internal.js";
-import {
-  attachBaseGeometry,
-  detachBaseGeometry,
-  disposeBorrowingGeometry,
-  remountParticleViews,
-} from "./FXMeshGeometry.Internal.js";
+import { FXParticleMesh } from "./FXParticleMesh.Internal.js";
 import type { FXCoreOffsets, FXSlotLayout } from "./FXParticleSlot.js";
 import { coreOffsets } from "./FXParticleSlot.js";
 
@@ -38,19 +27,14 @@ export interface FXSlotRange {
  * rate times the longest lifetime, bursts included, or {@link overflowCount} counts the particles
  * that died early. Code that writes {@link slots} outside this class calls {@link markWritten}.
  */
-export class FXInstancedParticle extends Mesh {
-  public readonly slot: FXSlotLayout;
+export class FXInstancedParticle extends FXParticleMesh {
   /** Every slot back to back, `capacity * slot.stride` floats, zero-filled: every slot starts as
    *  `age 0 >= lifetime 0`, i.e. dead. */
   public readonly slots: Float32Array;
   /** Where the core fields lie in a slot. */
   public readonly core: FXCoreOffsets;
 
-  private readonly instancedGeometry: InstancedBufferGeometry;
   private readonly buffer: InstancedInterleavedBuffer;
-  // The views bound over the slots - the current render's (see `particleLayout`).
-  private views: readonly FXPackedAttribute[] = [];
-  private readonly capacity: number;
 
   // Next slot a birth claims (mod capacity), and how many slots are live / have ever been claimed.
   private cursor = 0;
@@ -63,8 +47,6 @@ export class FXInstancedParticle extends Mesh {
   private liveBeforeUpdate = new Uint8Array(0);
   private liveBeforeUpdateCaptured = false;
 
-  private drawsWhileEmpty = false;
-
   private sortingIndices: Int32Array = new Int32Array(0);
   private sortingSquaredDistances: Float64Array = new Float64Array(0);
   private sortingTemporaryBuffer: Float32Array = new Float32Array(0);
@@ -76,18 +58,8 @@ export class FXInstancedParticle extends Mesh {
     material: Material,
     baseGeometry: BufferGeometry,
   ) {
-    const instancedGeometry = new InstancedBufferGeometry();
-    attachBaseGeometry(instancedGeometry, baseGeometry);
-
-    super(instancedGeometry, material);
-
-    this.frustumCulled = false;
-    this.instancedGeometry = instancedGeometry;
-    this.instancedGeometry.instanceCount = 0;
-    this.capacity = capacity;
-    this.slot = slot;
+    super(slot, capacity, material, baseGeometry);
     this.core = coreOffsets(slot);
-
     this.slots = new Float32Array(capacity * slot.stride);
     this.buffer = new InstancedInterleavedBuffer(this.slots, slot.stride, 1);
     this.buffer.setUsage(StreamDrawUsage);
@@ -101,10 +73,6 @@ export class FXInstancedParticle extends Mesh {
    */
   public get instanceCount(): number {
     return this.highWaterMark;
-  }
-
-  public get instanceCapacity(): number {
-    return this.capacity;
   }
 
   /**
@@ -128,13 +96,10 @@ export class FXInstancedParticle extends Mesh {
     return this.overflowCountInternal;
   }
 
-  /**
-   * Sets whether the geometry draws one instance while no particle is live. That slot is dead and
-   * clipped like every dead one, so nothing shows, but the draw happens. Off by default.
-   */
-  public setDrawsWhileEmpty(value: boolean): void {
-    this.drawsWhileEmpty = value;
-    this.syncDrawnInstances();
+  /** The drawn range while any particle is live (an all-dead one would only run the vertex shader to
+   *  clip every instance). */
+  protected override get occupiedSlots(): number {
+    return this.liveCountInternal > 0 ? this.highWaterMark : 0;
   }
 
   /**
@@ -320,57 +285,7 @@ export class FXInstancedParticle extends Mesh {
     this.syncDrawnInstances();
   }
 
-  /**
-   * Swaps the mounted material, base geometry and views in place for a render-only structural edit -
-   * the slots ({@link slots}) and the current instance count are left completely untouched, so live
-   * particles never reset; only the views bound over them follow the new render's reads. A new slot
-   * means a new mesh (the driver is rebuilt).
-   */
-  public replaceMaterialAndBaseGeometry(
-    material: Material,
-    baseGeometry: BufferGeometry,
-    views: readonly FXPackedAttribute[],
-  ): void {
-    detachBaseGeometry(this.instancedGeometry);
-    attachBaseGeometry(this.instancedGeometry, baseGeometry);
-    this.mountViews(views);
-
-    // The mounted material IS disposable here (unlike the base geometry attributes above) - it was
-    // built exclusively for this mesh, never shared.
-    (this.material as Material | undefined)?.dispose();
-    this.material = material;
-  }
-
-  /**
-   * Disposes the instanced geometry and the currently mounted material - not the constructor one,
-   * which a live material hot-swap may have replaced and disposed. `withBase` says its base
-   * geometry goes with it (see `disposeBorrowingGeometry`).
-   */
-  public destroy(withBase: boolean): void {
-    disposeBorrowingGeometry(this.instancedGeometry, withBase);
-    (this.material as Material | undefined)?.dispose();
-  }
-
-  // Binds `views` over the slots, in place of the views bound so far - the same interleaved buffer,
-  // so nothing is uploaded again.
-  private mountViews(views: readonly FXPackedAttribute[]): void {
-    remountParticleViews(
-      this.instancedGeometry,
-      this.views,
-      views,
-      (view) => new InterleavedBufferAttribute(this.buffer, view.components, view.offset),
-    );
-    this.views = views;
-  }
-
-  /** Draws the drawn range while any particle is live, else nothing (an all-dead range would only
-   *  run the vertex shader to clip every instance), or the first slot while drawsWhileEmpty, dead
-   *  as every slot is with nothing live. */
-  private syncDrawnInstances(): void {
-    if (this.liveCountInternal > 0) {
-      this.instancedGeometry.instanceCount = this.highWaterMark;
-    } else {
-      this.instancedGeometry.instanceCount = this.drawsWhileEmpty ? 1 : 0;
-    }
+  protected override viewAttribute(view: FXPackedAttribute): InterleavedBufferAttribute {
+    return new InterleavedBufferAttribute(this.buffer, view.components, view.offset);
   }
 }

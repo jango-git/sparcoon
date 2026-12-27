@@ -1,8 +1,9 @@
 import type { ShaderMaterial } from "three";
-import { BufferAttribute, InstancedBufferGeometry, Mesh } from "three";
+import { BufferAttribute, InstancedBufferGeometry } from "three";
 
 import type { FXEmitterTransform } from "../artifact/FXArtifact.js";
 import type { FXArtifactMaterial } from "../render/FXArtifactMaterial.js";
+import { boundsAroundOrigin, FXEmitterMesh } from "../render/FXEmitterMesh.Internal.js";
 import { type FXRenderBudget, stripMaterialBudget } from "../render/FXRenderBudget.js";
 
 /** @internal The pose and inheritance a birth from the emitter would take now. */
@@ -25,7 +26,7 @@ export interface FXStripFrame {
  * one of each kind and drives every one the same way.
  */
 export interface FXParticleStrip {
-  readonly mesh: Mesh;
+  readonly mesh: FXEmitterMesh;
   /** What its material takes of a GPU's attributes and varyings, as built. */
   readonly budget: FXRenderBudget;
   /** The per-emitter material driver, for the clock, motion and parameter values. */
@@ -48,7 +49,7 @@ export interface FXParticleStrip {
  * material. The strip decides how many segments to draw.
  */
 export class FXStripMesh {
-  public readonly mesh: Mesh;
+  public readonly mesh: FXEmitterMesh;
   /** What the material takes of a GPU, as built (see `stripMaterialBudget`). */
   public readonly budget: FXRenderBudget;
 
@@ -76,10 +77,10 @@ export class FXStripMesh {
       new BufferAttribute(new Float32Array([0, -1, 0, 0, 1, 0, 1, -1, 0, 1, 1, 0]), 3),
     );
     mount(geometry);
+    geometry.boundingSphere = boundsAroundOrigin();
     geometry.instanceCount = 0;
     this.geometry = geometry;
-    this.mesh = new Mesh(geometry, threeMaterial);
-    this.mesh.frustumCulled = false;
+    this.mesh = new FXEmitterMesh(geometry, threeMaterial);
     this.mesh.name = name;
   }
 

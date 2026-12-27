@@ -1,17 +1,19 @@
 import type { Material } from "three";
 
 import type { FXRenderArtifact } from "../artifact/FXArtifact.js";
-import type { FXMaterialSlots } from "./FXArtifactMaterial.Internal.js";
 import {
-  advanceMaterialSlots,
-  applyArtifactUniformValues,
   buildMeshArtifactDepthMaterial,
   buildMeshArtifactMaterial,
-  createMaterialSlots,
 } from "./FXArtifactMaterial.Internal.js";
 import type { FXDrawInputs } from "./FXDrawInputs.js";
 import { createExternalTextureBindings } from "./FXExternalTexture.Internal.js";
 import type { FXExternalTexture, FXUniformValue } from "./FXExternalTexture.js";
+import type { FXMaterialSlots } from "./FXMaterialSlots.Internal.js";
+import {
+  advanceMaterialSlots,
+  applyArtifactUniformValues,
+  createMaterialSlots,
+} from "./FXMaterialSlots.Internal.js";
 
 /**
  * Material driver of a VFX mesh, the twin of {@link FXArtifactMaterial}. Builds a `ShaderMaterial`
