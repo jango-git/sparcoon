@@ -133,8 +133,8 @@ interface FXEffectMeshEntry {
 
 /**
  * A `Group` that builds every emitter and VFX mesh of an exported project and drives the shared
- * timeline. Add it to the scene, call `play()` and `update(deltaSeconds)`. A lit effect needs a
- * light probe and a directional light in the host scene.
+ * timeline. Add it to the scene, call `play()` and `update(deltaSeconds)`. A lit effect needs an
+ * ambient or hemisphere light and a directional light in the host scene.
  *
  * Burst and play events fire across the swept interval, and transform tracks are sampled at
  * continuous time while playing, so a pose that held still between two frames does not read as no

@@ -5,6 +5,14 @@ Every notable change to sparcoon, as it affects a game playing effects exported 
 major is 0, a minor release may change what an exported effect is made of, and an effect plays only
 on the minor it was built for - after such an update, re-export every effect.
 
+## Unreleased
+
+### Changed
+
+- three 0.188 is supported. The peer range is now `>=0.157.0 <0.189.0`.
+- three 0.188 ignores a `LightProbe`, and so do lit effects on it. Light them with an `AmbientLight`
+  or a `HemisphereLight` instead.
+
 ## 0.30.0 - 2026-12-29
 
 ### Added

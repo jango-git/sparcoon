@@ -79,6 +79,7 @@ const CONSTANTS = {
   COPY_READ_BUFFER: 0x8f36,
   COPY_WRITE_BUFFER: 0x8f37,
   ACTIVE_UNIFORMS: 0x8b86,
+  ACTIVE_ATTRIBUTES: 0x8b89,
   FLOAT_VEC2: 0x8b50,
   INT_VEC2: 0x8b53,
   FLOAT_VEC3: 0x8b51,
@@ -353,12 +354,16 @@ export function mockWebGL(options: MockGLOptions = {}): MockGL {
     getProgramParameter: (...args: unknown[]) => {
       record("getProgramParameter", args);
       const [program, name] = args;
-      if (name === COMPLETION_STATUS_KHR) {
-        return options.parallelShaderCompile !== true || builtPrograms.has(program);
+      switch (name) {
+        case COMPLETION_STATUS_KHR:
+          return options.parallelShaderCompile !== true || builtPrograms.has(program);
+        case CONSTANTS.ACTIVE_UNIFORMS:
+          return activeUniforms(program).length;
+        case CONSTANTS.ACTIVE_ATTRIBUTES:
+          return 0;
+        default:
+          return !(options.failLink ?? false);
       }
-      return name === CONSTANTS.ACTIVE_UNIFORMS
-        ? activeUniforms(program).length
-        : !(options.failLink ?? false);
     },
     getActiveUniform: (program: unknown, index: number) => activeUniforms(program)[index] ?? null,
     getProgramInfoLog: () => "mock link failure",

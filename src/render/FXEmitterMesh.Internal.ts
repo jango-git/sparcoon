@@ -31,9 +31,12 @@ export class FXEmitterMesh extends Mesh {
     this.moveToOrigin();
   }
 
-  public override updateWorldMatrix(...options: Parameters<Mesh["updateWorldMatrix"]>): void {
-    super.updateWorldMatrix(...options);
+  public override updateWorldMatrix(
+    ...options: Parameters<Mesh["updateWorldMatrix"]>
+  ): ReturnType<Mesh["updateWorldMatrix"]> {
+    const updated = super.updateWorldMatrix(...options);
     this.moveToOrigin();
+    return updated;
   }
 
   /** The origin may come after this mesh in the scene, so its matrix is brought up to date first. */

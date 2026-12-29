@@ -58,7 +58,7 @@ Every effect above plays on the [examples page](https://jango-git.github.io/spar
 
 |          |                                            |
 | -------- | ------------------------------------------ |
-| three.js | `>=0.157 <0.188`, the only peer dependency |
+| three.js | `>=0.157 <0.189`, the only peer dependency |
 | Renderer | `WebGLRenderer`                            |
 | WebGL    | WebGL2, or WebGL1 with three 0.157-0.162   |
 | Bundler  | Vite, webpack, Rollup, esbuild             |
@@ -427,6 +427,8 @@ fxSetQuality("medium"); // later, if frames run long
 - Lit effects use the lights of your scene. Lambert and Half-Lit take all of three's lights, ambient
   takes only the ambient, hemisphere and light probe ones. The editor's preview lighting is not
   exported.
+- Since 0.188 three ignores a `LightProbe`, so it does not light the effects either. Light them with
+  an `AmbientLight` or a `HemisphereLight` instead.
 - Which objects of an effect cast and receive shadows is set in the editor.
 
 ### Scene depth

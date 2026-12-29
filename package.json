@@ -71,7 +71,7 @@
     "prepublishOnly": "npm run build && npm test"
   },
   "peerDependencies": {
-    "three": ">=0.157.0 <0.188.0"
+    "three": ">=0.157.0 <0.189.0"
   },
   "devDependencies": {
     "@types/node": "^25.0.2",
@@ -83,7 +83,7 @@
     "eslint-plugin-simple-import-sort": "^12.1.1",
     "prettier": "^3.9.10",
     "three": "^0.157.0",
-    "three-current": "npm:three@^0.187.0",
+    "three-current": "npm:three@^0.188.0",
     "typescript": "^5.8.3",
     "vitest": "^4.1.9"
   }
