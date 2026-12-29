@@ -20,7 +20,7 @@ export interface FXBufferLayout {
   readonly stride: number;
 }
 
-/** A user attribute declaration (width in components). */
+/** An attribute declaration (width in components). */
 export interface FXAttributeDecl {
   readonly name: string;
   readonly components: 1 | 2 | 3 | 4;
@@ -291,36 +291,42 @@ export interface FXRenderArtifactsByGLSLTier {
   readonly standard: FXRenderArtifact;
 }
 
-/**
- * The app's assets a kernel samples, by the binding of the JS kernel or the sampler uniform of the
- * GPU program it reads each through: each field names the assets of one kind, absent when none. The
- * runtime reads each from the field of the same kind in `FXFromArtifactsOptions` and adds its
- * inputs, none of the artifact's bindings, so no value scrub reaches them:
- *
- * - `meshSurfaces`: the table of the geometry named (`geometries`), a shape, laid out as
- *   `surfaceTableLayout.ts` says.
- * - `objectSurfaces`: the table of the mesh named (`meshes`), an object of the scene, and the
- *   entries of its pose `fxObjectInputNames` names, set every tick.
- * - `skinnedSurfaces`: the skinned table of the skinned mesh named (`meshes`), and the inputs of
- *   its pose `fxObjectInputNames` names - its entries, its bone matrices (three's bone texture on
- *   the GPU) and those of its previous pose - set every tick.
- * - `volumes`: the R8 3D texture named (`volumes`), laid out as `volumeTableLayout.ts` says.
- *
- * `movingSurfaces` lists the object surfaces, by the name they are read under, whose previous pose
- * the kernel reads for the velocity of their points. The runtime keeps a previous pose only for
- * these.
- */
-export interface FXKernelResourceNames {
-  readonly meshSurfaces?: Readonly<Record<string, string>>;
-  readonly objectSurfaces?: Readonly<Record<string, string>>;
-  readonly skinnedSurfaces?: Readonly<Record<string, string>>;
-  readonly volumes?: Readonly<Record<string, string>>;
-  readonly movingSurfaces?: readonly string[];
+/** A mesh surface a kernel samples, as the tables and inputs of `surfaceTableLayout.ts`. */
+export interface FXKernelSurface {
+  /** The app's asset it is read from: a geometry (`geometries`), and with a {@link pose} a mesh of
+   *  the scene (`meshes`). */
+  readonly mesh: string;
+  /**
+   * What places its points in the world, an object of the scene: `"object"` a mesh, `"skinned"` a
+   * skinned mesh by its bones. The runtime sets the inputs of the pose every tick. Absent for a
+   * shape, whose points stay in the geometry's own space.
+   */
+  readonly pose?: "object" | "skinned";
+  /** Whether the kernel reads the previous pose, for the velocity of the points. The runtime keeps
+   *  one only then. Absent when it does not. */
+  readonly moving?: boolean;
+  /**
+   * The vertex attributes the kernel reads, by their names in the geometry, `position` and the
+   * others three knows among them: what the vertex table holds, laid out in this order
+   * (`vertexTexels`). The geometry must have each with at least these components, but for `normal`,
+   * which is computed when it is missing.
+   */
+  readonly attributes: readonly FXAttributeDecl[];
 }
 
-/** A field of {@link FXKernelResourceNames} naming the assets of one kind of resource. */
-export type FXKernelResourceField =
-  "meshSurfaces" | "objectSurfaces" | "skinnedSurfaces" | "volumes";
+/**
+ * The app's assets a kernel samples, by the binding of the JS kernel or the sampler uniform of the
+ * GPU program it reads each through, each field absent when none. The runtime reads each from
+ * `FXFromArtifactsOptions` and adds its inputs, none of the artifact's bindings, so no value scrub
+ * reaches them:
+ *
+ * - `surfaces`: the mesh surfaces.
+ * - `volumes`: the R8 3D texture named (`volumes`), laid out as `volumeTableLayout.ts` says.
+ */
+export interface FXKernelResourceNames {
+  readonly surfaces?: Readonly<Record<string, FXKernelSurface>>;
+  readonly volumes?: Readonly<Record<string, string>>;
+}
 
 /** Receives a signal a particle raised in an update: the particle's slot index and the signal's
  *  index in {@link FXBehaviorArtifact.signals}. */

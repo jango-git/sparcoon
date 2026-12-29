@@ -325,7 +325,7 @@ export interface FXGPUEmitterDriverOptions {
   readonly capacity: number;
   /** The tables of the kernel's mesh surfaces and volumes, by sampler uniform. */
   readonly resources: FXKernelResources;
-  /** The poses its world keeps of the meshes of the scene, which its object surfaces read. */
+  /** The poses its world keeps of the meshes of the scene, which its surfaces on them read. */
   readonly poses: FXObjectPoseRegistry;
   /** The camera view whose depth the kernel samples, when it reads the scene depth. */
   readonly view: FXCameraView | undefined;

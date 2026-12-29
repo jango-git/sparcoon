@@ -47,7 +47,10 @@ function gpuEmitter(renderer: WebGLRenderer, world: FXWorld, sorted: boolean): F
   return emitter;
 }
 
-const table = { data: new Float32Array(7 * 4), texels: 7 };
+const tables = {
+  triangles: { data: new Float32Array(5 * 4), texels: 5 },
+  vertices: { data: new Float32Array(3 * 4), texels: 3 },
+};
 
 function skinnedMesh(): SkinnedMesh {
   const mesh = new SkinnedMesh(new BufferGeometry());
@@ -56,8 +59,12 @@ function skinnedMesh(): SkinnedMesh {
 }
 
 const RESOURCES: Readonly<Record<string, FXKernelResource>> = {
-  "a mesh surface": { kind: "surface", table },
-  "a skinned surface": { kind: "skinnedSurface", table, mesh: skinnedMesh() },
+  "a mesh surface": { kind: "surface", ...tables },
+  "a skinned surface": {
+    kind: "surface",
+    ...tables,
+    object: { mesh: skinnedMesh(), moving: false },
+  },
   "a volume": {
     kind: "volume",
     table: {

@@ -7,7 +7,7 @@ import {
   uploadDataTexels,
 } from "../render/FXDataTexture.Internal.js";
 import { resetThreeState } from "../render/FXDeferredStateReset.Internal.js";
-import { FX_BONE_TEXELS, fxObjectInputNames } from "../surfaceTableLayout.js";
+import { FX_BONE_TEXELS, fxSurfaceInputNames } from "../surfaceTableLayout.js";
 import type { FXCameraView } from "./FXCameraView.Internal.js";
 import { type FXContextLease, FXContextLeases } from "./FXContextLeases.Internal.js";
 import type { FXKernelResource, FXKernelResources } from "./FXKernelResources.Internal.js";
@@ -32,9 +32,9 @@ export interface FXTextureSource {
 }
 
 /**
- * @internal The textures of a kernel, in unit order: each resource's table, the bone matrices of
- * each skinned surface's pose in `poses` (and those of its previous pose where the kernel reads
- * the velocity), and the scene depth `view` holds when the kernel reads it. The tables are
+ * @internal The textures of a kernel, in unit order: each resource's tables, for a skinned surface
+ * with the bone matrices of its pose in `poses` (and those of its previous pose where the kernel
+ * reads the velocity), and the scene depth `view` holds when the kernel reads it. The tables are
  * uploaded now, the bone matrices before each pass that follows a change of them.
  */
 export function kernelTextureSources(
@@ -46,10 +46,11 @@ export function kernelTextureSources(
   const sources: FXTextureSource[] = [];
   try {
     for (const name in resources) {
-      sources.push(resourceTextureSource(renderer, name, resources[name]));
-    }
-    for (const name in poses.byName) {
-      sources.push(...poseTextureSources(renderer, name, poses.byName[name], poses.follows(name)));
+      const resource = resources[name];
+      addTableSources(sources, renderer, name, resource);
+      if (resource.kind === "surface" && resource.object !== undefined) {
+        addBoneSources(sources, renderer, name, poses.byName[name], resource.object.moving);
+      }
     }
   } catch (error) {
     releaseTextureSources(sources);
@@ -64,25 +65,18 @@ export function kernelTextureSources(
 /** What {@link kernelTextureUnits} reads of a kernel. */
 export type FXKernelTextureNeeds = Pick<
   FXParticleKernelArtifact,
-  | "meshSurfaces"
-  | "objectSurfaces"
-  | "skinnedSurfaces"
-  | "volumes"
-  | "movingSurfaces"
-  | "sceneDepth"
+  "surfaces" | "volumes" | "sceneDepth"
 >;
 
 /** @internal How many textures {@link kernelTextureSources} gives for `kernel`, from the artifact
  *  alone. */
 export function kernelTextureUnits(kernel: FXKernelTextureNeeds): number {
-  const skinned = Object.keys(kernel.skinnedSurfaces ?? {});
-  const moving = new Set(kernel.movingSurfaces);
-  const tables = [kernel.meshSurfaces, kernel.objectSurfaces, kernel.volumes].reduce(
-    (sum, names) => sum + Object.keys(names ?? {}).length,
-    skinned.length,
-  );
-  const bones = skinned.length + skinned.filter((name) => moving.has(name)).length;
-  return tables + bones + (kernel.sceneDepth === true ? 1 : 0);
+  let units = Object.keys(kernel.volumes ?? {}).length;
+  for (const { pose, moving } of Object.values(kernel.surfaces ?? {})) {
+    const bones = pose === "skinned" ? (moving === true ? 2 : 1) : 0;
+    units += SURFACE_TABLES + bones;
+  }
+  return units + (kernel.sceneDepth === true ? 1 : 0);
 }
 
 /** @internal Releases every one of `sources`. */
@@ -95,64 +89,59 @@ export function releaseTextureSources(sources: readonly FXTextureSource[]): void
 /** A leased texture as it is. */
 const ownTexture = (texture: WebGLTexture): WebGLTexture => texture;
 
-/** The table of resource `name`. */
-function resourceTextureSource(
+/** A surface's tables, its triangles and its vertices. */
+const SURFACE_TABLES = 2;
+
+/** Adds the tables of resource `name` to `sources`, one at a time: a claim made before one that
+ *  throws is among them to release. */
+function addTableSources(
+  sources: FXTextureSource[],
   renderer: WebGLRenderer,
   name: string,
   resource: FXKernelResource,
-): FXTextureSource {
+): void {
   const gl = renderer.getContext() as WebGL2RenderingContext;
-  switch (resource.kind) {
-    case "surface":
-    case "objectSurface":
-    case "skinnedSurface":
-      return samplerSource(
-        name,
-        gl.TEXTURE_2D,
-        acquireSurfaceTexture(renderer, resource.table),
-        ownTexture,
-      );
-    case "volume":
-      return samplerSource(
-        name,
-        gl.TEXTURE_3D,
-        acquireVolumeTexture(renderer, resource.table),
-        ownTexture,
-      );
+  if (resource.kind === "volume") {
+    const lease = acquireVolumeTexture(renderer, resource.table);
+    sources.push(samplerSource(name, gl.TEXTURE_3D, lease, ownTexture));
+    return;
+  }
+  const { vertices } = fxSurfaceInputNames(name);
+  for (const [sampler, table] of [
+    [name, resource.triangles],
+    [vertices, resource.vertices],
+  ] as const) {
+    const lease = acquireSurfaceTexture(renderer, table);
+    sources.push(samplerSource(sampler, gl.TEXTURE_2D, lease, ownTexture));
   }
 }
 
-/** The bone textures of the pose of the object surface `name`: none for a mesh, a skinned mesh's
- *  bone matrices, and those of its previous pose when the kernel reads the velocity. */
-function poseTextureSources(
+/** Adds the bone matrices of `pose`, that of the surface `name`, to `sources` - none for a mesh
+ *  without a skin - and those of its previous pose for a `moving` one, as {@link addTableSources}
+ *  does. */
+function addBoneSources(
+  sources: FXTextureSource[],
   renderer: WebGLRenderer,
   name: string,
   pose: FXObjectPose,
-  follows: boolean,
-): FXTextureSource[] {
+  moving: boolean,
+): void {
   if (pose.boneCount === 0) {
-    return [];
+    return;
   }
-  const names = fxObjectInputNames(name);
-  const current = boneTextureSource(
-    renderer,
-    names.bones,
-    pose,
-    pose.bones,
-    () => pose.bonesVersion,
-  );
-  return follows
-    ? [
-        current,
-        boneTextureSource(
-          renderer,
-          names.previousBones,
-          pose,
-          pose.previousBones,
-          () => pose.previousVersion,
-        ),
-      ]
-    : [current];
+  const { bones, previousBones } = fxSurfaceInputNames(name);
+  sources.push(boneTextureSource(renderer, bones, pose, pose.bones, () => pose.bonesVersion));
+  if (moving) {
+    sources.push(
+      boneTextureSource(
+        renderer,
+        previousBones,
+        pose,
+        pose.previousBones,
+        () => pose.previousVersion,
+      ),
+    );
+  }
 }
 
 /** The texture `lease` holds, bound to the sampler uniform `name` through three's state, so its

@@ -10,6 +10,7 @@ import {
 } from "three";
 import { expect, it } from "vitest";
 
+import type { FXAttributeDecl } from "../../src/artifact/FXArtifact";
 import { FXCameraView } from "../../src/emitter/FXCameraView.Internal";
 import { kernelResourcesOf } from "../../src/emitter/FXKernelResources.Internal";
 import {
@@ -61,26 +62,43 @@ const ASSETS = {
   volumes: { field: volume() },
 };
 
+const attributes: readonly FXAttributeDecl[] = [{ name: "position", components: 3 }];
+
 const EVERY_KIND: FXKernelTextureNeeds = {
-  meshSurfaces: { u_shape: "shape" },
-  objectSurfaces: { u_rock: "rock" },
-  skinnedSurfaces: { u_arm: "arm" },
+  surfaces: {
+    u_shape: { mesh: "shape", attributes },
+    u_rock: { mesh: "rock", pose: "object", attributes },
+    u_arm: { mesh: "arm", pose: "skinned", attributes },
+  },
   volumes: { u_field: "field" },
 };
 
 it.each<[string, FXKernelTextureNeeds]>([
   ["nothing", {}],
   ["one resource of each kind", EVERY_KIND],
-  ["moving surfaces", { ...EVERY_KIND, movingSurfaces: ["u_rock", "u_arm"] }],
+  [
+    "moving surfaces",
+    {
+      surfaces: {
+        u_rock: { mesh: "rock", pose: "object", moving: true, attributes },
+        u_arm: { mesh: "arm", pose: "skinned", moving: true, attributes },
+      },
+    },
+  ],
   ["the scene depth", { ...EVERY_KIND, sceneDepth: true }],
   [
     "one mesh under two names, one of them moving",
-    { skinnedSurfaces: { u_left: "left", u_right: "right" }, movingSurfaces: ["u_left"] },
+    {
+      surfaces: {
+        u_left: { mesh: "left", pose: "skinned", moving: true, attributes },
+        u_right: { mesh: "right", pose: "skinned", attributes },
+      },
+    },
   ],
 ])("counts from the artifact the textures a kernel gets: %s", (_, kernel) => {
   const { renderer } = mockRenderer();
   const resources = kernelResourcesOf(kernel, ASSETS, "test");
-  const poses = new FXObjectPoses(new FXObjectPoseRegistry(), resources, kernel.movingSurfaces);
+  const poses = new FXObjectPoses(new FXObjectPoseRegistry(), resources);
   const view = kernel.sceneDepth === true ? new FXCameraView() : undefined;
   const sources = kernelTextureSources(renderer, resources, poses, view);
   expect(kernelTextureUnits(kernel)).toBe(sources.length);

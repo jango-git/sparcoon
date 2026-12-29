@@ -46,6 +46,23 @@ export interface FXPlacedField extends FXPackingField {
   readonly offset: number;
 }
 
+/**
+ * `fields` back to back in memory, in the order given, the first at `start`, and the offset right
+ * after the last.
+ */
+export function placeConsecutive(
+  fields: readonly FXPackingField[],
+  start = 0,
+): { readonly fields: FXPlacedField[]; readonly end: number } {
+  let end = start;
+  const placed = fields.map(({ name, components }) => {
+    const offset = end;
+    end += components;
+    return { name, components, offset };
+  });
+  return { fields: placed, end };
+}
+
 /** One field's share of a packed view: its components start at `componentOffset` of the view. */
 export interface FXPackedMember {
   readonly name: string;

@@ -11,11 +11,12 @@ import type { FXEmitterOptions } from "./FXEmitter.Internal.js";
  *
  * `textures` binds `{ type: "sampler2D", external }` uniforms (a `Texture` or a {@link
  * FXTextureRegion}). `geometries` resolves custom geometry sources and every mesh surface the
- * behavior samples as a shape (`meshSurfaces`, required, a missing one throws). `meshes` holds the
- * objects of the scene whose surfaces it samples, and `volumes` the 3D textures (both required
- * likewise). A surface or volume is read from its asset when the emitter is built, so a later
- * change reaches the next emitter built from it. An object's pose is read anew every tick. The
- * app owns all of these and the runtime never disposes them.
+ * behavior samples as a shape, `meshes` holds the objects of the scene whose surfaces it samples,
+ * and `volumes` the 3D textures. A missing one throws, but for a custom geometry source, which
+ * draws a plane instead. So does a surface without a vertex attribute the behavior reads, but for
+ * normals, which are computed. A surface or volume is read from its asset when the emitter is
+ * built, so a later change reaches the next emitter built from it. An object's pose is read anew
+ * every tick. The app owns all of these and the runtime never disposes them.
  */
 export interface FXFromArtifactsOptions extends Partial<FXEmitterOptions> {
   /**
@@ -27,9 +28,8 @@ export interface FXFromArtifactsOptions extends Partial<FXEmitterOptions> {
   readonly textures?: Record<string, FXExternalTexture>;
   readonly geometries?: Record<string, BufferGeometry>;
   /**
-   * The objects of the scene, meshes and skinned meshes, whose surfaces the behavior samples
-   * (`objectSurfaces`, `skinnedSurfaces`), by name, as the README's "Meshes of the scene"
-   * section describes.
+   * The objects of the scene, meshes and skinned meshes, whose surfaces the behavior samples, by
+   * name, as the README's "Meshes of the scene" section describes.
    */
   readonly meshes?: Record<string, Mesh>;
   /**

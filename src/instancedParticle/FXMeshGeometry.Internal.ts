@@ -70,24 +70,35 @@ export function disposeBorrowingGeometry(
 }
 
 /**
- * The versions of `geometry`'s index and of its attributes `names`, -1 for a missing one: what a
- * copy made of them is still true to.
+ * What `geometry` has now for its index and its attributes `names`: which attribute each one is and
+ * its version. A copy made of them is true to the geometry for as long as this stays the same.
  */
-export function geometryVersions(geometry: BufferGeometry, names: readonly string[]): string {
-  const versions = [versionOf(geometry.getIndex())];
+export function geometryStamp(geometry: BufferGeometry, names: readonly string[]): string {
+  const stamps = [stampOf(geometry.getIndex())];
   for (const name of names) {
-    versions.push(versionOf(geometry.hasAttribute(name) ? geometry.getAttribute(name) : null));
+    stamps.push(stampOf(geometry.hasAttribute(name) ? geometry.getAttribute(name) : null));
   }
-  return versions.join(",");
+  return stamps.join(",");
 }
 
-function versionOf(
-  attribute: BufferAttribute | InterleavedBufferAttribute | { version: number } | null,
-): number {
+type FXStampedAttribute =
+  BufferAttribute | InterleavedBufferAttribute | { readonly version: number };
+
+/** A number for each attribute stamped so far, three giving them none. */
+const attributeIds = new WeakMap<FXStampedAttribute, number>();
+let nextAttributeId = 0;
+
+function stampOf(attribute: FXStampedAttribute | null): string {
   if (attribute === null) {
-    return -1;
+    return "none";
   }
-  return "isInterleavedBufferAttribute" in attribute ? attribute.data.version : attribute.version;
+  let id = attributeIds.get(attribute);
+  if (id === undefined) {
+    id = nextAttributeId++;
+    attributeIds.set(attribute, id);
+  }
+  const { version } = "isInterleavedBufferAttribute" in attribute ? attribute.data : attribute;
+  return `${String(id)}:${String(version)}`;
 }
 
 /** An attribute three binds over one of our buffers: interleaved over a CPU array, or over a raw

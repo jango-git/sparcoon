@@ -1,7 +1,11 @@
 import type { WebGLRenderer } from "three";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import type { FXBehaviorInterface, FXParticleKernelArtifact } from "../../src/artifact/FXArtifact";
+import type {
+  FXBehaviorInterface,
+  FXKernelSurface,
+  FXParticleKernelArtifact,
+} from "../../src/artifact/FXArtifact";
 import type { FXEffectSpec } from "../../src/effect/FXEffectSpec";
 import { fxKernelRunsOnEveryGPU } from "../../src/emitter/FXKernelLimits.Internal";
 import { fxSetQuality } from "../../src/quality/FXQuality";
@@ -126,8 +130,16 @@ describe("an effect exported for WebGL2 only", () => {
 });
 
 describe("fxKernelRunsOnEveryGPU", () => {
-  const surfaces = (count: number): Record<string, string> =>
-    Object.fromEntries(Array.from({ length: count }, (_, index) => [`s${String(index)}`, "rock"]));
+  const surfaces = (
+    count: number,
+    over: Partial<FXKernelSurface> = {},
+  ): Record<string, FXKernelSurface> =>
+    Object.fromEntries(
+      Array.from({ length: count }, (_, index) => [
+        `s${String(index)}`,
+        { mesh: "rock", attributes: [{ name: "position", components: 3 }], ...over },
+      ]),
+    );
 
   it.each([
     [63, true],
@@ -144,18 +156,13 @@ describe("fxKernelRunsOnEveryGPU", () => {
       stride: 1,
     }));
     expect(fxKernelRunsOnEveryGPU({ buffers: many })).toBe(false);
-    expect(fxKernelRunsOnEveryGPU({ buffers, meshSurfaces: surfaces(16) })).toBe(true);
-    expect(fxKernelRunsOnEveryGPU({ buffers, meshSurfaces: surfaces(16), sceneDepth: true })).toBe(
+    expect(fxKernelRunsOnEveryGPU({ buffers, surfaces: surfaces(8) })).toBe(true);
+    expect(fxKernelRunsOnEveryGPU({ buffers, surfaces: surfaces(8), sceneDepth: true })).toBe(
       false,
     );
-    const skinnedSurfaces = surfaces(6);
-    expect(fxKernelRunsOnEveryGPU({ buffers, skinnedSurfaces })).toBe(true);
-    expect(
-      fxKernelRunsOnEveryGPU({
-        buffers,
-        skinnedSurfaces,
-        movingSurfaces: Object.keys(skinnedSurfaces),
-      }),
-    ).toBe(false);
+    const skinned = surfaces(5, { pose: "skinned" });
+    expect(fxKernelRunsOnEveryGPU({ buffers, surfaces: skinned })).toBe(true);
+    const moving = surfaces(5, { pose: "skinned", moving: true });
+    expect(fxKernelRunsOnEveryGPU({ buffers, surfaces: moving })).toBe(false);
   });
 });

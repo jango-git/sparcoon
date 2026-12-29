@@ -238,11 +238,12 @@ export abstract class FXEffect extends Group<FXEffectEventMap> {
           : resolveRenderArtifact(emitterSpec.render, isWebGL2);
       const strips = stripOptionsOf(emitterSpec, isWebGL2);
       const sort = sorts[index];
+      const subject = `FXEffect: emitter "${emitterSpec.name}"`;
       const emitter = FXEmitter.prepare(
         emitterSpec.behavior,
         {
           ...(render === undefined ? {} : { particles: render }),
-          textures: texturesForSlots(emitterSpec.externalSlots, assets),
+          textures: texturesForSlots(emitterSpec.externalSlots, assets, subject),
           geometries,
           meshes,
           volumes,
@@ -259,7 +260,7 @@ export abstract class FXEffect extends Group<FXEffectEventMap> {
           ...strips,
           ...(sort === undefined ? {} : { sort }),
         },
-        `FXEffect: emitter "${emitterSpec.name}"`,
+        subject,
       );
       const renders = [render, ...FX_STRIP_KINDS.map((kind) => strips[kind]?.render)].filter(
         (each): each is FXRenderArtifact => each !== undefined,
@@ -267,8 +268,8 @@ export abstract class FXEffect extends Group<FXEffectEventMap> {
       return { emitter, renders };
     });
 
-    // What can still throw comes from the spec itself. A throw releases what was built, since no
-    // one gets the effect to dispose it.
+    // What can still throw comes from the assets of a mesh or from the spec itself. A throw releases
+    // what was built, since no one gets the effect to dispose it.
     try {
       this.buildEmitters(prepared);
       this.buildMeshes(assets, geometries, isWebGL2, level);
@@ -625,7 +626,11 @@ export abstract class FXEffect extends Group<FXEffectEventMap> {
       }
       const render = resolveRenderArtifact(meshSpec.render, isWebGL2);
       const mesh = FXMesh.fromArtifactForOwner(render, {
-        textures: texturesForSlots(meshSpec.externalSlots, assets),
+        textures: texturesForSlots(
+          meshSpec.externalSlots,
+          assets,
+          `FXEffect: mesh "${meshSpec.name}"`,
+        ),
         geometries,
         castShadow: meshSpec.castShadow ?? false,
         receiveShadow: meshSpec.receiveShadow ?? false,

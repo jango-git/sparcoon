@@ -5,6 +5,31 @@ Every notable change to sparcoon, as it affects a game playing effects exported 
 major is 0, a minor release may change what an exported effect is made of, and an effect plays only
 on the minor it was built for - after such an update, re-export every effect.
 
+## 0.30.0 - 2026-12-29
+
+### Added
+
+- An effect's behavior can read the vertex attributes of a mesh at the points it samples: UVs,
+  vertex colors or attributes of your own. The geometry you supply has to carry them. See
+  [Meshes of the scene](README.md#meshes-of-the-scene).
+
+### Changed
+
+- Re-export every effect. One that samples the surface of a mesh or random points of the scene depth
+  does not work until then. The others play as before, but warn in development builds.
+- Sampling the surface of a mesh takes less memory where neighboring triangles share vertices, as on
+  a smooth mesh, and more where none do.
+- An indexed geometry without normals gives the smooth normals three computes for it, not a flat one
+  for every triangle.
+
+### Fixed
+
+- An effect created without one of its textures throws an error that names the texture, not a
+  `TypeError` from inside the library.
+- After `setAttribute` or `setIndex` replaces the data of a geometry an effect was already created
+  with, the next effect gets the new data. It could sample the old surface, and an emitter with
+  several meshes could draw the old shapes while the earlier effect lived.
+
 ## 0.29.1 - 2026-12-27
 
 ### Added

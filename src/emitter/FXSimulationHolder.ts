@@ -7,7 +7,7 @@ import type {
 import { ownSlots } from "../artifact/FXValueSlots.Internal.js";
 import type { FXSlotLayout } from "../instancedParticle/FXParticleSlot.js";
 import { particleSlotLayout } from "../instancedParticle/FXParticleSlot.js";
-import { fxObjectInputNames } from "../surfaceTableLayout.js";
+import { fxSurfaceInputNames } from "../surfaceTableLayout.js";
 import type { FXKernelResources } from "./FXKernelResources.Internal.js";
 import { type FXObjectPoseRegistry, FXObjectPoses } from "./FXObjectPose.Internal.js";
 
@@ -34,7 +34,7 @@ export class FXSimulationHolder {
 
   /**
    * `resources` are the artifact's resources (see `FXKernelResourceNames`), by binding. `poses`
-   * are the poses its world keeps of the meshes of the scene, which its object surfaces read.
+   * are the poses its world keeps of the meshes of the scene, which its surfaces on them read.
    */
   constructor(
     private readonly artifact: FXBehaviorArtifact,
@@ -44,12 +44,18 @@ export class FXSimulationHolder {
     this.slot = particleSlotLayout(artifact.buffers);
     this.bindings = ownSlots(artifact.bindings);
     for (const name in resources) {
-      this.bindAsset(name, { value: resources[name].table.data });
+      const resource = resources[name];
+      if (resource.kind === "surface") {
+        this.bindAsset(name, { value: resource.triangles.data });
+        this.bindAsset(fxSurfaceInputNames(name).vertices, { value: resource.vertices.data });
+      } else {
+        this.bindAsset(name, { value: resource.table.data });
+      }
     }
-    this.poses = new FXObjectPoses(poses, resources, artifact.movingSurfaces);
+    this.poses = new FXObjectPoses(poses, resources);
     for (const name in this.poses.byName) {
       const pose = this.poses.byName[name];
-      const inputs = fxObjectInputNames(name);
+      const inputs = fxSurfaceInputNames(name);
       this.bindAsset(inputs.entries, pose.entries);
       this.bindAsset(inputs.bones, pose.bones);
       this.bindAsset(inputs.previousBones, pose.previousBones);
@@ -60,7 +66,7 @@ export class FXSimulationHolder {
     return this.artifact.spawn !== undefined;
   }
 
-  /** Gives up the poses of its object surfaces. */
+  /** Gives up the poses of the meshes of the scene it samples. */
   public destroy(): void {
     this.poses.release();
   }

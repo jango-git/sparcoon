@@ -29,7 +29,7 @@ import { FX_PARTICLE_ID_RANGE } from "../coreLayout.js";
 import { type FXSlotLayout, particleSlotLayout } from "../instancedParticle/FXParticleSlot.js";
 import type { FXTransformFeedbackParticle } from "../instancedParticle/FXTransformFeedbackParticle.js";
 import { deferStateReset } from "../render/FXDeferredStateReset.Internal.js";
-import { fxObjectInputNames } from "../surfaceTableLayout.js";
+import { fxSurfaceInputNames } from "../surfaceTableLayout.js";
 import type { FXAgedBirths } from "./FXBirthAges.Internal.js";
 import type { FXCameraView } from "./FXCameraView.Internal.js";
 import type { FXContextLease } from "./FXContextLeases.Internal.js";
@@ -81,7 +81,7 @@ export class FXTransformFeedbackSimulationHolder {
   private readonly programLease: FXContextLease<FXLinkedProgram>;
   // This emitter's own bindings - its parameters and draw uniforms - never the shared artifact's.
   private readonly bindings: Record<string, FXValueSlot<FXKernelUniformValue>>;
-  /** The poses of the kernel's object surfaces, which {@link advance} moves on. */
+  /** The poses of the meshes of the scene the kernel samples. */
   private readonly poses: FXObjectPoses;
   /** Every texture the kernel may read, in unit order, its tables uploaded before its program is
    *  built. */
@@ -117,7 +117,7 @@ export class FXTransformFeedbackSimulationHolder {
    * Sends the program off to build and uploads the textures it samples; nothing waits for the
    * build until the first pass. `resources` are the tables of the artifact's mesh surfaces and
    * volumes, by sampler uniform. `poses` are the poses its world keeps of the meshes of the scene,
-   * which its object surfaces read. `view` is the camera view whose depth a program reading the
+   * which its surfaces on them read. `view` is the camera view whose depth a program reading the
    * scene depth samples.
    * @throws When the slot or the textures do not fit this GPU, or the program reads the scene
    *   depth and there is no `view`.
@@ -140,7 +140,7 @@ export class FXTransformFeedbackSimulationHolder {
         "FXTransformFeedbackSimulationHolder: the kernel reads the scene depth - give it a view",
       );
     }
-    this.poses = new FXObjectPoses(poses, resources, artifact.movingSurfaces);
+    this.poses = new FXObjectPoses(poses, resources);
     try {
       this.textures = kernelTextureSources(
         renderer,
@@ -476,7 +476,7 @@ interface FXKernelProgramBinding {
   readonly fixed: FXFixedUniforms;
   /** Each binding the program uses, resolved once: a pass only walks this. */
   readonly uploads: readonly FXBindingUpload[];
-  /** The entries uniform of each object surface's pose the program reads. */
+  /** The entries uniform of each pose the program reads. */
   readonly poses: readonly {
     readonly uniform: FXProgramUniform;
     readonly pose: FXObjectPose;
@@ -502,7 +502,7 @@ function bindProgram(
       return uniform === undefined ? [] : [{ uniform, slot }];
     }),
     poses: Object.entries(poses.byName).flatMap(([name, pose]) => {
-      const uniform = uniforms.get(fxObjectInputNames(name).entries);
+      const uniform = uniforms.get(fxSurfaceInputNames(name).entries);
       return uniform === undefined ? [] : [{ uniform, pose }];
     }),
     textures: textures.flatMap((texture) => texture.bindingIn(uniforms) ?? []),

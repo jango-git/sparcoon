@@ -367,11 +367,11 @@ describe("FXEffect emitter construction", () => {
       }),
       geometry: { type: "custom", external: "rock" },
     };
-    const effect = new TestEffect(
-      effectSpec({ emitters: [emitterSpec("e", { render, externalSlots: ["flame"] })] }),
-      { world },
-      { flame, rock },
+    const spec = effectSpec({ emitters: [emitterSpec("e", { render, externalSlots: ["flame"] })] });
+    expect(() => new TestEffect(spec, { world }, { rock })).toThrow(
+      /emitter "e": no texture "flame"/,
     );
+    const effect = new TestEffect(spec, { world }, { flame, rock });
     const mesh = particlesOf(effect.getEmitter("e")!);
     expect((mesh.material as ShaderMaterial).uniforms["u_param_flame"].value).toBe(flame);
     // The instanced geometry takes the custom geometry's vertices.

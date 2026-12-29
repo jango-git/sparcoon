@@ -7,13 +7,10 @@ import {
 } from "../../src/behaviorTransformFeedbackLayout.js";
 import {
   FX_NO_SURFACE_CONTACT,
-  FX_SCENE_DEPTH_NO_PICK,
-  FX_SCENE_DEPTH_PICK_MAX_TRIES,
   FX_SCENE_DEPTH_STEEPEST_SURFACE,
 } from "../../src/helpers/surface.js";
 import { everyTier, type FXGLSLHelperDefinition } from "./helperDefinition.js";
 import { STANDARD_HASH } from "./noiseHash.js";
-import { STANDARD_SEED_HASH } from "./seedHash.js";
 
 /** The helpers of the compiler's functions and render nodes that no noise family generates. */
 
@@ -220,67 +217,9 @@ const SCENE_DEPTH_CONTACT: FXGLSLHelperDefinition = {
   requires: { standard: [SCENE_DEPTH_SURFACE] },
 };
 
-/** The opening of a pick: no point without depth, then a loop of up to `tries` tries, each its
- *  own salt. */
-const PICK_OPENING = `  vec4 none = vec4(${glslFloats(FX_SCENE_DEPTH_NO_PICK)});
-  if (${FX_TRANSFORM_FEEDBACK_SCENE_DEPTH_FRAME_UNIFORM}.z == 0.0) {
-    return none;
-  }
-  for (float index = 0.0; index < tries; index += 1.0) {
-    float trySalt = salt + index / ${FX_SCENE_DEPTH_PICK_MAX_TRIES.toFixed(1)};`;
-
-/**
- * A random point of the opaque scene in the scene depth, as `vec4(view, missed)`: its view point
- * (coordinate and depth), and 1 where no try found one (the point is then
- * {@link FX_SCENE_DEPTH_NO_PICK}). Each try draws a view coordinate from the seed hash of `seed` and
- * `salt + try / FX_SCENE_DEPTH_PICK_MAX_TRIES`, apart from each other and from other salts, the
- * first as `salt` itself, and takes any point where something is drawn: evenly over the view.
- */
-const SCENE_DEPTH_PICK: FXGLSLHelperDefinition = {
-  name: "FX_GLSL_SCENE_DEPTH_PICK",
-  source: `vec4 fxSceneDepthPick(vec3 seed, float salt, float tries) {
-${PICK_OPENING}
-    vec2 uv = fxSeedHash2(seed, trySalt);
-    float depth = fxSceneDepthAt(uv);
-    if (depth < 1.0) {
-      return vec4(uv, depth, 0.0);
-    }
-  }
-  return none;
-}`,
-  requires: { standard: [STANDARD_SEED_HASH, SCENE_DEPTH_SURFACE] },
-};
-
-/**
- * {@link SCENE_DEPTH_PICK} reading the normal at each point: a try takes it only when the normal is
- * within `minCosine` of `direction` (both world space, below -1 takes every normal) and it passes
- * the area draw, taken with the probability `area / referenceArea`, capped at 1, where `area` is
- * its texel's world area (a `referenceArea` of 0 takes every point).
- */
-const SCENE_DEPTH_PICK_FILTERED: FXGLSLHelperDefinition = {
-  name: "FX_GLSL_SCENE_DEPTH_PICK_FILTERED",
-  source: `vec4 fxSceneDepthPickFiltered(vec3 seed, float salt, vec3 direction, float minCosine, float referenceArea, float tries) {
-${PICK_OPENING}
-    vec3 draws = fxSeedHash3(seed, trySalt);
-    float depth = fxSceneDepthAt(draws.xy);
-    if (depth >= 1.0) {
-      continue;
-    }
-    vec4 surface = fxSceneDepthNormal(draws.xy, fxSceneDepthUnproject(vec3(draws.xy, depth)));
-    if (surface.w == 0.0 || dot(surface.xyz, direction) < minCosine || draws.z * referenceArea > surface.w) {
-      continue;
-    }
-    return vec4(draws.xy, depth, 0.0);
-  }
-  return none;
-}`,
-  requires: { standard: [STANDARD_SEED_HASH, SCENE_DEPTH_SURFACE] },
-};
-
 /**
  * The world area of a texel in the middle of the view on a surface facing the camera `distance` in
- * front of its near plane. As a filtered pick's `referenceArea` it thins closer surfaces to the
- * density of that one, and takes farther and grazing ones always.
+ * front of its near plane.
  */
 const SCENE_DEPTH_REFERENCE_AREA: FXGLSLHelperDefinition = {
   name: "FX_GLSL_SCENE_DEPTH_REFERENCE_AREA",
@@ -413,8 +352,6 @@ export const LIBRARY_HELPERS: readonly FXGLSLHelperDefinition[] = [
   MESH_FETCH,
   SCENE_DEPTH_SURFACE,
   SCENE_DEPTH_CONTACT,
-  SCENE_DEPTH_PICK,
-  SCENE_DEPTH_PICK_FILTERED,
   SCENE_DEPTH_REFERENCE_AREA,
   ...NODE_HELPERS,
 ];

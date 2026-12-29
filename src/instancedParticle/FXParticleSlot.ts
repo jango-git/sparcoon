@@ -6,6 +6,7 @@ import {
   FX_CORE_POSITION_STRIDE,
   meshPropertyKeyFor,
 } from "../coreLayout.js";
+import { placeConsecutive } from "../render/FXAttributePacking.js";
 
 /**
  * The interleaved per-particle slot both simulation backends keep their particles in - the JS
@@ -39,13 +40,8 @@ export interface FXSlotLayout {
 export function slotLayout(
   fields: readonly { readonly name: string; readonly components: number }[],
 ): FXSlotLayout {
-  let stride = 0;
-  const placed = fields.map((field) => {
-    const slotField = { name: field.name, components: field.components, offset: stride };
-    stride += field.components;
-    return slotField;
-  });
-  return { stride, fields: placed };
+  const placed = placeConsecutive(fields);
+  return { stride: placed.end, fields: placed.fields };
 }
 
 /**

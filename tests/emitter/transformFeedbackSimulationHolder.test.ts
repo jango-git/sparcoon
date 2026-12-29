@@ -13,7 +13,7 @@ import {
 } from "three";
 import { describe, expect, it, vi } from "vitest";
 
-import type { FXParticleKernelArtifact } from "../../src/artifact/FXArtifact";
+import type { FXAttributeDecl, FXParticleKernelArtifact } from "../../src/artifact/FXArtifact";
 import {
   FX_TRANSFORM_FEEDBACK_CAPACITY_UNIFORM,
   FX_TRANSFORM_FEEDBACK_DELTA_TIME_UNIFORM,
@@ -29,7 +29,7 @@ import {
 } from "../../src/behaviorTransformFeedbackLayout";
 import { FXCameraView } from "../../src/emitter/FXCameraView.Internal";
 import { FXObjectPoseRegistry } from "../../src/emitter/FXObjectPose.Internal";
-import type { FXSurfaceTable } from "../../src/emitter/FXSurfaceTable.Internal";
+import type { FXSurfaceTables } from "../../src/emitter/FXSurfaceTable.Internal";
 import { FXTransformFeedbackSimulationHolder } from "../../src/emitter/FXTransformFeedbackSimulationHolder";
 import type { FXVolumeTable } from "../../src/emitter/FXVolumeTable.Internal";
 import { FXTransformFeedbackParticle } from "../../src/instancedParticle/FXTransformFeedbackParticle";
@@ -39,6 +39,14 @@ import { IDENTITY_EMITTER_TRANSFORM, NOTHING_INHERITED } from "../helpers/artifa
 import { kernelUniforms, kernelVertexSource } from "../helpers/kernelUniforms";
 import { callsNamed, type MockRenderer, mockRenderer } from "../helpers/mockWebGL";
 import { allViews } from "../helpers/slots";
+
+const POSITION: readonly FXAttributeDecl[] = [{ name: "position", components: 3 }];
+
+/** The tables of a surface of two triangles over three vertices. */
+const surfaceTables = (): FXSurfaceTables => ({
+  triangles: { data: new Float32Array(5 * 4), texels: 5 },
+  vertices: { data: new Float32Array(3 * 4), texels: 3 },
+});
 
 /** The poses of the meshes of the scene the holders of these tests sample. */
 const poses = new FXObjectPoseRegistry();
@@ -611,31 +619,35 @@ describe("FXTransformFeedbackSimulationHolder", () => {
   });
 
   describe("mesh surfaces", () => {
-    const table: FXSurfaceTable = { data: new Float32Array(7 * 4), texels: 7 };
+    const tables = surfaceTables();
     const sampling = (): FXParticleKernelArtifact => ({
       ...minimalArtifact(),
-      vertexSource: kernelVertexSource("uniform highp sampler2D u_s;\n"),
-      meshSurfaces: { u_s: "rock" },
+      vertexSource: kernelVertexSource(
+        "uniform highp sampler2D u_s;\nuniform highp sampler2D u_s_vertices;\n",
+      ),
+      surfaces: { u_s: { mesh: "rock", attributes: POSITION } },
     });
 
-    it("uploads a surface once and binds it to its texture unit every pass", () => {
+    it("uploads a surface's tables once and binds each to its texture unit every pass", () => {
       const mock = mockRenderer();
       const { calls } = mock.gl;
       const first = new FXTransformFeedbackSimulationHolder(mock.renderer, sampling(), poses, {
-        u_s: { kind: "surface", table },
+        u_s: { kind: "surface", ...tables },
       });
       const second = new FXTransformFeedbackSimulationHolder(mock.renderer, sampling(), poses, {
-        u_s: { kind: "surface", table },
+        u_s: { kind: "surface", ...tables },
       });
       const mesh = meshFor(mock, first);
       try {
         const storage = callsNamed(mock.gl, "texStorage2D");
-        expect(storage).toHaveLength(1);
-        expect(storage[0]?.args.slice(2, 5)).toEqual([mock.gl.context.RGBA32F, 7, 1]);
-        expect(callsNamed(mock.gl, "texSubImage2D")[0]?.args.slice(2, 6)).toEqual([0, 0, 7, 1]);
+        expect(storage.map((call) => call.args.slice(2, 5))).toEqual([
+          [mock.gl.context.RGBA32F, 5, 1],
+          [mock.gl.context.RGBA32F, 3, 1],
+        ]);
+        expect(callsNamed(mock.gl, "texSubImage2D")[0]?.args.slice(2, 6)).toEqual([0, 0, 5, 1]);
         // Its raw calls are invisible to three, whose state is reset right after the upload.
         const names = calls.map((call) => call.name);
-        expect(names.indexOf("resetState")).toBeGreaterThan(names.indexOf("texSubImage2D"));
+        expect(names.lastIndexOf("resetState")).toBeGreaterThan(names.lastIndexOf("texSubImage2D"));
 
         calls.length = 0;
         first.tick(
@@ -648,11 +660,12 @@ describe("FXTransformFeedbackSimulationHolder", () => {
         expect(callsNamed(mock.gl, "state.activeTexture")[0]?.args).toEqual([
           mock.gl.context.TEXTURE0,
         ]);
-        expect(callsNamed(mock.gl, "state.bindTexture")).toHaveLength(1);
+        expect(callsNamed(mock.gl, "state.bindTexture")).toHaveLength(2);
         expect(mock.gl.uniforms.get("u_s")).toBe(0);
+        expect(mock.gl.uniforms.get("u_s_vertices")).toBe(1);
 
         first.destroy();
-        expect(mock.gl.liveTextures.size).toBe(1);
+        expect(mock.gl.liveTextures.size).toBe(2);
         second.destroy();
         expect(mock.gl.liveTextures.size).toBe(0);
       } finally {
@@ -661,11 +674,11 @@ describe("FXTransformFeedbackSimulationHolder", () => {
     });
 
     it("refuses more surfaces than the vertex stage has texture units, claiming nothing", () => {
-      const mock = mockRenderer({ maxVertexTextureUnits: 0 });
+      const mock = mockRenderer({ maxVertexTextureUnits: 1 });
       expect(
         () =>
           new FXTransformFeedbackSimulationHolder(mock.renderer, sampling(), poses, {
-            u_s: { kind: "surface", table },
+            u_s: { kind: "surface", ...tables },
           }),
       ).toThrow(/texture units/);
       expect(callsNamed(mock.gl, "linkProgram")).toEqual([]);
@@ -673,22 +686,21 @@ describe("FXTransformFeedbackSimulationHolder", () => {
     });
   });
   describe("mesh of the scene surfaces", () => {
-    const table: FXSurfaceTable = { data: new Float32Array(7 * 4), texels: 7 };
     const sampling = (): FXParticleKernelArtifact => ({
       ...minimalArtifact(),
       vertexSource: kernelVertexSource(
         "uniform highp sampler2D u_o;\nuniform vec4 u_o_object[12];\n",
       ),
-      objectSurfaces: { u_o: "rock" },
+      surfaces: { u_o: { mesh: "rock", pose: "object", attributes: POSITION } },
     });
 
-    it("takes a texture unit for its table alone, and sets its entries every pass", () => {
-      const mock = mockRenderer({ maxVertexTextureUnits: 1 });
+    it("takes texture units for its tables alone, and sets its entries every pass", () => {
+      const mock = mockRenderer({ maxVertexTextureUnits: 2 });
       const rock = new Mesh(baseQuad());
       rock.position.x = 3;
       rock.updateMatrixWorld();
       const holder = new FXTransformFeedbackSimulationHolder(mock.renderer, sampling(), poses, {
-        u_o: { kind: "objectSurface", table, mesh: rock },
+        u_o: { kind: "surface", ...surfaceTables(), object: { mesh: rock, moving: false } },
       });
       const mesh = meshFor(mock, holder);
       try {
@@ -712,7 +724,6 @@ describe("FXTransformFeedbackSimulationHolder", () => {
     });
   });
   describe("skinned mesh surfaces", () => {
-    const table: FXSurfaceTable = { data: new Float32Array(13 * 4), texels: 13 };
     const sampling = (moving: boolean): FXParticleKernelArtifact => ({
       ...minimalArtifact(),
       vertexSource: [
@@ -724,8 +735,7 @@ describe("FXTransformFeedbackSimulationHolder", () => {
         "uniform vec4 u_k_object[12];",
         "void main(){}",
       ].join("\n"),
-      skinnedSurfaces: { u_k: "arm" },
-      ...(moving ? { movingSurfaces: ["u_k"] } : {}),
+      surfaces: { u_k: { mesh: "arm", pose: "skinned", moving, attributes: POSITION } },
     });
     const arm = (): SkinnedMesh => {
       const mesh = new SkinnedMesh(baseQuad());
@@ -744,19 +754,13 @@ describe("FXTransformFeedbackSimulationHolder", () => {
       const mock = mockRenderer();
       const { calls } = mock.gl;
       const skinned = arm();
-      const resources = { u_k: { kind: "skinnedSurface", table, mesh: skinned } } as const;
-      const still = new FXTransformFeedbackSimulationHolder(
-        mock.renderer,
-        sampling(false),
-        poses,
-        resources,
-      );
-      const moving = new FXTransformFeedbackSimulationHolder(
-        mock.renderer,
-        sampling(true),
-        poses,
-        resources,
-      );
+      const tables = surfaceTables();
+      const build = (moves: boolean): FXTransformFeedbackSimulationHolder =>
+        new FXTransformFeedbackSimulationHolder(mock.renderer, sampling(moves), poses, {
+          u_k: { kind: "surface", ...tables, object: { mesh: skinned, moving: moves } },
+        });
+      const still = build(false);
+      const moving = build(true);
       const mesh = meshFor(mock, still);
       const pass = (holder: FXTransformFeedbackSimulationHolder): void => {
         holder.tick(
@@ -768,8 +772,8 @@ describe("FXTransformFeedbackSimulationHolder", () => {
         );
       };
       try {
-        /* The table, the bone matrices and those of the previous pose. */
-        expect(callsNamed(mock.gl, "texStorage2D")).toHaveLength(3);
+        /* The two tables, the bone matrices and those of the previous pose. */
+        expect(callsNamed(mock.gl, "texStorage2D")).toHaveLength(4);
 
         calls.length = 0;
         pass(still);
@@ -789,7 +793,7 @@ describe("FXTransformFeedbackSimulationHolder", () => {
         expect(uploads(mock)).toBe(2);
 
         still.destroy();
-        expect(mock.gl.liveTextures.size).toBe(3);
+        expect(mock.gl.liveTextures.size).toBe(4);
         moving.destroy();
         expect(mock.gl.liveTextures.size).toBe(0);
       } finally {
@@ -810,16 +814,16 @@ describe("FXTransformFeedbackSimulationHolder", () => {
       vertexSource: kernelVertexSource(
         "uniform highp sampler2D u_s;\nuniform highp sampler3D u_v;\n",
       ),
-      meshSurfaces: { u_s: "rock" },
+      surfaces: { u_s: { mesh: "rock", attributes: POSITION } },
       volumes: { u_v: "field" },
     });
-    const surface: FXSurfaceTable = { data: new Float32Array(7 * 4), texels: 7 };
+    const surface = surfaceTables();
 
     it("uploads a volume as a filtered R8 3D texture and binds it beside a surface", () => {
       const mock = mockRenderer();
       const { context } = mock.gl;
       const holder = new FXTransformFeedbackSimulationHolder(mock.renderer, sampling(), poses, {
-        u_s: { kind: "surface", table: surface },
+        u_s: { kind: "surface", ...surface },
         u_v: { kind: "volume", table },
       });
       const mesh = meshFor(mock, holder);
@@ -870,7 +874,7 @@ describe("FXTransformFeedbackSimulationHolder", () => {
       expect(
         () =>
           new FXTransformFeedbackSimulationHolder(mock.renderer, sampling(), poses, {
-            u_s: { kind: "surface", table: surface },
+            u_s: { kind: "surface", ...surface },
             u_v: { kind: "volume", table },
           }),
       ).toThrow(/3D texture size/);
@@ -884,6 +888,7 @@ describe("FXTransformFeedbackSimulationHolder", () => {
       vertexSource: kernelVertexSource(
         [
           "uniform highp sampler2D u_s;",
+          "uniform highp sampler2D u_s_vertices;",
           `uniform highp sampler2D ${FX_TRANSFORM_FEEDBACK_SCENE_DEPTH_UNIFORM};`,
           `uniform mat4 ${FX_TRANSFORM_FEEDBACK_VIEW_PROJECTION_UNIFORM};`,
           `uniform mat4 ${FX_TRANSFORM_FEEDBACK_INVERSE_VIEW_PROJECTION_UNIFORM};`,
@@ -891,10 +896,10 @@ describe("FXTransformFeedbackSimulationHolder", () => {
           "",
         ].join("\n"),
       ),
-      meshSurfaces: { u_s: "rock" },
+      surfaces: { u_s: { mesh: "rock", attributes: POSITION } },
       sceneDepth: true,
     });
-    const surface: FXSurfaceTable = { data: new Float32Array(7 * 4), texels: 7 };
+    const surface = surfaceTables();
 
     /** A camera with a 64 x 32 depth three already holds a WebGL texture for. */
     function cameraWithDepth(mock: MockRenderer): {
@@ -934,7 +939,7 @@ describe("FXTransformFeedbackSimulationHolder", () => {
         mock.renderer,
         reading(),
         poses,
-        { u_s: { kind: "surface", table: surface } },
+        { u_s: { kind: "surface", ...surface } },
         view,
       );
       const mesh = meshFor(mock, holder);
@@ -943,9 +948,10 @@ describe("FXTransformFeedbackSimulationHolder", () => {
         tick(holder, mesh);
         expect(callsNamed(mock.gl, "state.bindTexture").map((call) => call.args)).toEqual([
           [context.TEXTURE_2D, expect.anything()],
+          [context.TEXTURE_2D, expect.anything()],
           [context.TEXTURE_2D, texture],
         ]);
-        expect(mock.gl.uniforms.get(FX_TRANSFORM_FEEDBACK_SCENE_DEPTH_UNIFORM)).toBe(1);
+        expect(mock.gl.uniforms.get(FX_TRANSFORM_FEEDBACK_SCENE_DEPTH_UNIFORM)).toBe(2);
         const { uniforms } = mock.gl;
         expect(uniforms.get(FX_TRANSFORM_FEEDBACK_SCENE_DEPTH_FRAME_UNIFORM)).toEqual([
           1 / 64,
@@ -976,7 +982,7 @@ describe("FXTransformFeedbackSimulationHolder", () => {
         mock.renderer,
         reading(),
         poses,
-        { u_s: { kind: "surface", table: surface } },
+        { u_s: { kind: "surface", ...surface } },
         view,
       );
       const mesh = meshFor(mock, holder);
@@ -1003,7 +1009,7 @@ describe("FXTransformFeedbackSimulationHolder", () => {
         reading(),
         poses,
         {
-          u_s: { kind: "surface", table: surface },
+          u_s: { kind: "surface", ...surface },
         },
         view,
       );
@@ -1032,17 +1038,17 @@ describe("FXTransformFeedbackSimulationHolder", () => {
     });
 
     it("counts the depth among the vertex stage's texture units", () => {
-      const mock = mockRenderer({ maxVertexTextureUnits: 1 });
+      const mock = mockRenderer({ maxVertexTextureUnits: 2 });
       expect(
         () =>
           new FXTransformFeedbackSimulationHolder(
             mock.renderer,
             reading(),
             poses,
-            { u_s: { kind: "surface", table: surface } },
+            { u_s: { kind: "surface", ...surface } },
             new FXCameraView(),
           ),
-      ).toThrow(/samples 2 textures/);
+      ).toThrow(/samples 3 textures/);
       expect(mock.gl.liveTextures.size).toBe(0);
     });
 

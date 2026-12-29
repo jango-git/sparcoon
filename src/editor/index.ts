@@ -124,6 +124,9 @@ export {
   packingOrder,
 } from "../render/FXAttributePacking.js";
 
+// How a mesh surface's vertex attributes lie in the table a kernel reads them from.
+export { vertexTexels } from "../surfaceTableLayout.js";
+
 // Particle trails: the options an emitter's trail is built from, and the most history frames one
 // may keep.
 export type { FXTrailOptions } from "../trail/FXTrail.js";

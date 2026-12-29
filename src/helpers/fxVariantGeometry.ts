@@ -3,13 +3,13 @@ import { BufferAttribute, BufferGeometry, Float32BufferAttribute } from "three";
 import type { FXGeometryLease } from "../artifact/FXArtifact.js";
 import {
   FX_VARIANT_ATTRIBUTE,
-  geometryVersions,
+  geometryStamp,
 } from "../instancedParticle/FXMeshGeometry.Internal.js";
 import { buildPrimitiveGeometry } from "../instancedParticle/primitiveGeometry.js";
 import { FXSharedLeases } from "../miscellaneous/FXSharedLeases.Internal.js";
 
-/** Merged variant geometries by their sources in order, each as its uuid and the versions of
- *  what is merged of it (`plane` for an unbound one). */
+/** Merged variant geometries by their sources in order, each as its uuid and the stamp of what is
+ *  merged of it (`plane` for an unbound one). */
 const sharedVariants = new FXSharedLeases<string, BufferGeometry>((geometry) => {
   geometry.dispose();
 });
@@ -32,7 +32,7 @@ export function fxAcquireVariantGeometry(
     .map((source) =>
       source === undefined
         ? UNBOUND_VARIANT_KEY
-        : `${source.uuid}:${geometryVersions(source, MERGED_ATTRIBUTES)}`,
+        : `${source.uuid}:${geometryStamp(source, MERGED_ATTRIBUTES)}`,
     )
     .join("|");
   const lease = sharedVariants.acquire(key, () => {

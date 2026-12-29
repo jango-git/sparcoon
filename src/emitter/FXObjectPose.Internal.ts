@@ -283,47 +283,38 @@ export class FXObjectPoseRegistry {
 }
 
 /**
- * @internal The poses of the object surfaces of one kernel's resources, claimed from the registry
- * of its world until {@link release}.
+ * @internal The poses of the surfaces one kernel's resources sample on objects of the scene, claimed
+ * from the registry of its world until {@link release}.
  */
 export class FXObjectPoses {
   /** Each pose, by the binding of its surface. */
   public readonly byName: Readonly<Record<string, FXObjectPose>>;
   private readonly claims: {
-    readonly name: string;
     readonly mesh: Mesh;
     readonly pose: FXObjectPose;
     readonly follows: boolean;
   }[] = [];
   private released = false;
 
-  /** `moving` are the surfaces, by binding, whose velocity the kernel reads (see
-   *  `FXKernelResourceNames.movingSurfaces`). */
   constructor(
     private readonly registry: FXObjectPoseRegistry,
     resources: FXKernelResources,
-    moving: readonly string[] = [],
   ) {
     const poses: Record<string, FXObjectPose> = {};
     for (const name in resources) {
       const resource = resources[name];
-      if (resource.kind !== "objectSurface" && resource.kind !== "skinnedSurface") {
+      if (resource.kind !== "surface" || resource.object === undefined) {
         continue;
       }
-      const pose = registry.claim(resource.mesh);
-      const follows = moving.includes(name);
-      if (follows) {
+      const { mesh, moving } = resource.object;
+      const pose = registry.claim(mesh);
+      if (moving) {
         pose.follow();
       }
-      this.claims.push({ name, mesh: resource.mesh, pose, follows });
+      this.claims.push({ mesh, pose, follows: moving });
       poses[name] = pose;
     }
     this.byName = poses;
-  }
-
-  /** Whether the kernel reads the velocity of the surface `name`. */
-  public follows(name: string): boolean {
-    return this.claims.some((claim) => claim.follows && claim.name === name);
   }
 
   /** Gives the poses up. A second call is a no-op. */

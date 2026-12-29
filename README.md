@@ -42,7 +42,8 @@ Every effect above plays on the [examples page](https://jango-git.github.io/spar
 - Effects made of particle emitters and meshes under a shared timeline.
 - Billboard and mesh particles, several meshes in one emitter, particle trails and ribbons.
 - Random points on the surface of a mesh, as a shape of the effect or on a mesh of your scene, a
-  skinned one in its current pose.
+  skinned one in its current pose, with the mesh's UVs, vertex colors and vertex attributes of your
+  own.
 - Collisions with planes, boxes, spheres, cones, signed distance fields (SDF) baked from meshes and
   the depth of the rendered scene.
 - Particle birth, death and signal events for reactions between emitters and for listeners in your
@@ -605,6 +606,15 @@ glTF armature scaled by 0.01 included), whatever their scale and in either bind 
   FXWorld.getDefault().forgetMotion(heroBody);
   ```
 
+- An effect can read vertex attributes at the points, such as `uv`, `color` or one of your own,
+  blended between the vertices of the triangle. Creating the effect throws an error when the
+  geometry lacks one or it has fewer components than the effect reads. Only missing normals are
+  computed, as three does.
+- `GLTFLoader` gives an attribute of your own its name in lower case: `_WAVE` in the file is `_wave`
+  in the geometry. A model optimizer that drops the attributes the material does not use has to
+  keep the ones the effect reads.
+- Vectors in an attribute other than the normal come as stored. The mesh's place and pose do not
+  turn them.
 - Morph targets do not move the surface.
 - A change to the geometry after the effect is built does not reach it. The place and pose are
   read on every step.

@@ -9,12 +9,8 @@ import type { FXSlotLayout } from "../instancedParticle/FXParticleSlot.js";
 import { coreOffsets } from "../instancedParticle/FXParticleSlot.js";
 import { FXInterleavedGLAttribute } from "../instancedParticle/FXTransformFeedbackParticle.js";
 import type { GLTypeInfo } from "../instancedParticle/glTypeInfo.js";
-import type {
-  FXPackedAttribute,
-  FXPackingField,
-  FXPlacedField,
-} from "../render/FXAttributePacking.js";
-import { packConsecutive, packingOrder } from "../render/FXAttributePacking.js";
+import type { FXPackedAttribute, FXPackingField } from "../render/FXAttributePacking.js";
+import { packConsecutive, packingOrder, placeConsecutive } from "../render/FXAttributePacking.js";
 import { renderReadProperties } from "../render/FXParticleLayout.Internal.js";
 import {
   FX_STRIP_CPU_POINT,
@@ -110,21 +106,14 @@ export function stripLayout(
 ): FXStripLayout {
   const { recorded, missing } = splitStripFields(reads, slotFields(slot));
   if (kind === "cpu") {
-    let stride = FX_STRIP_CPU_POINT_FLOATS;
-    const placed: FXPlacedField[] = [];
-    const ordered: Record<string, GLTypeInfo> = {};
-    for (const field of packingOrder(fieldList(recorded))) {
-      placed.push({ ...field, offset: stride });
-      ordered[field.name] = recorded[field.name];
-      stride += field.components;
-    }
+    const placed = placeConsecutive(packingOrder(fieldList(recorded)), FX_STRIP_CPU_POINT_FLOATS);
     return {
       kind,
-      recorded: ordered,
+      recorded: Object.fromEntries(placed.fields.map(({ name }) => [name, recorded[name]])),
       missing,
-      packed: packConsecutive(placed, packName),
+      packed: packConsecutive(placed.fields, packName),
       previous: [],
-      stride,
+      stride: placed.end,
     };
   }
   // The shader links points by both, so the slot must hold them; typed off the fixed core layout.

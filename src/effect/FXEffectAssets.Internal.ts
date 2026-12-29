@@ -33,17 +33,23 @@ function namedKindOf(asset: FXEffectAsset): keyof FXAppAssets | undefined {
   return flags.isData3DTexture === true ? "volumes" : undefined;
 }
 
-/** @internal The textures among `assets` that `slots` name, by the uniform that samples each. */
+/**
+ * @internal The textures among `assets` that `slots` name, by the uniform that samples each.
+ * `subject` names what samples them in an error.
+ * @throws When one is missing or is no texture.
+ */
 export function texturesForSlots(
   slots: readonly string[],
   assets: Record<string, FXEffectAsset>,
+  subject: string,
 ): Record<string, FXExternalTexture> {
   const textures: Record<string, FXExternalTexture> = {};
   for (const name of slots) {
-    const asset = assets[name];
-    if (namedKindOf(asset) === undefined) {
-      textures[FX_PARAMETER_UNIFORM_PREFIX + name] = asset as FXExternalTexture;
+    const asset = assets[name] as FXEffectAsset | undefined;
+    if (asset === undefined || namedKindOf(asset) !== undefined) {
+      throw new Error(`${subject}: no texture "${name}"`);
     }
+    textures[FX_PARAMETER_UNIFORM_PREFIX + name] = asset as FXExternalTexture;
   }
   return textures;
 }

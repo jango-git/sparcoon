@@ -1,268 +1,234 @@
-import type {
-  BufferAttribute,
-  BufferGeometry,
-  InterleavedBufferAttribute,
-  Mesh,
-  SkinnedMesh,
-} from "three";
+import type { InterleavedBufferAttribute } from "three";
+import { type BufferAttribute, BufferGeometry } from "three";
 
-import { geometryVersions } from "../instancedParticle/FXMeshGeometry.Internal.js";
+import type { FXAttributeDecl } from "../artifact/FXArtifact.js";
+import { geometryStamp } from "../instancedParticle/FXMeshGeometry.Internal.js";
 import {
-  FX_SKINNED_SURFACE_TEXELS_PER_TRIANGLE,
+  FX_SURFACE_CORNERS,
   FX_SURFACE_HEADER_TEXELS,
-  FX_SURFACE_NORMAL_A,
-  FX_SURFACE_SKIN_INDEX_A,
-  FX_SURFACE_SKIN_WEIGHT_A,
+  FX_SURFACE_PICK,
   FX_SURFACE_TEXEL_FLOATS,
   FX_SURFACE_TEXELS_PER_TRIANGLE,
-  FX_SURFACE_VERTEX_A,
-  FX_SURFACE_VERTEX_B,
-  FX_SURFACE_VERTEX_C,
+  vertexTexels,
 } from "../surfaceTableLayout.js";
 
-/**
- * @internal A geometry's surface sampling table (see `surfaceTableLayout.ts`): what a
- * random-mesh-point node reads to draw a point uniformly by area. `texels` is its length in texels.
- */
+/** @internal One table of a mesh surface (see `surfaceTableLayout.ts`), `texels` texels long. */
 export interface FXSurfaceTable {
   readonly data: Float32Array;
   readonly texels: number;
 }
 
+/** @internal The tables of a geometry a kernel samples. */
+export interface FXSurfaceTables {
+  /** The triangles, what a point is drawn from uniformly by area. */
+  readonly triangles: FXSurfaceTable;
+  /** The attributes the kernel reads, vertex by vertex. */
+  readonly vertices: FXSurfaceTable;
+}
+
 type FXVertexAttribute = BufferAttribute | InterleavedBufferAttribute;
 
-/** @internal The surface table of an object of the scene, with the object that places it. */
-export interface FXObjectSurface<M extends Mesh = Mesh> {
-  readonly table: FXSurfaceTable;
-  readonly mesh: M;
-}
+const POSITION = "position";
+const NORMAL = "normal";
 
 interface FXSurfaceTableEntry {
-  readonly versions: string;
+  readonly stamp: string;
   readonly table: FXSurfaceTable;
 }
 
-/** A kind of surface table: whether it holds the skin, the attributes it reads beyond the
- *  positions, and the texels of a triangle. */
-interface FXSurfaceTableKind {
-  readonly skin: boolean;
-  readonly attributes: readonly string[];
-  readonly stride: number;
-  /** The tables built so far, by geometry: shared by every emitter sampling one, and rebuilt when
-   *  the geometry's attributes were updated since. */
-  readonly tables: WeakMap<BufferGeometry, FXSurfaceTableEntry>;
-}
+/** The tables built so far, by geometry and by what each holds: shared by every emitter sampling
+ *  one, and rebuilt when the attributes it was built from were updated or replaced since. */
+const tables = new WeakMap<BufferGeometry, Map<string, FXSurfaceTableEntry>>();
 
-const PLAIN: FXSurfaceTableKind = {
-  skin: false,
-  attributes: ["normal"],
-  stride: FX_SURFACE_TEXELS_PER_TRIANGLE,
-  tables: new WeakMap(),
-};
-const SKINNED: FXSurfaceTableKind = {
-  skin: true,
-  attributes: ["normal", "skinIndex", "skinWeight"],
-  stride: FX_SKINNED_SURFACE_TEXELS_PER_TRIANGLE,
-  tables: new WeakMap(),
-};
+/** What a geometry's triangle table goes by among its {@link tables}. A vertex table goes by the
+ *  attributes it holds, each with its components. */
+const TRIANGLES = "triangles";
 
 /**
- * @internal The surface table of `geometry`, the asset `name`. `subject` names the caller in an
- * error.
- * @throws When it has no positions or no area.
+ * @internal The tables of `geometry`, the app's asset `name`, for a kernel that reads `attributes`.
+ * `subject` names the caller in an error.
+ * @throws When the geometry has no surface or lacks an attribute the kernel reads.
  */
-export function meshSurfaceOf(
+export function surfaceTablesOf(
   geometry: BufferGeometry,
   name: string,
+  attributes: readonly FXAttributeDecl[],
   subject: string,
-): FXSurfaceTable {
-  return surfaceTableOf(geometry, name, PLAIN, subject);
-}
-
-/**
- * @internal The surface of the mesh `mesh`, the asset `name`, placed by its world matrix.
- * @throws When it is a skinned mesh, which three draws where its bones put it, not where its world
- *   matrix does (see `skinnedSurfaceOf`), or its geometry cannot be read (see `meshSurfaceOf`).
- */
-export function objectSurfaceOf(mesh: Mesh, name: string, subject: string): FXObjectSurface {
-  if ((mesh as Partial<SkinnedMesh>).isSkinnedMesh === true) {
-    throw new Error(
-      `${subject}: mesh "${name}" is a skinned mesh, which the effect samples as a mesh without a skin`,
-    );
-  }
-  return { table: surfaceTableOf(mesh.geometry, name, PLAIN, subject), mesh };
-}
-
-/**
- * @internal The surface of the skinned mesh `mesh`, the asset `name`, posed by its skeleton.
- * @throws When it is no skinned mesh or has no skeleton bones, or its geometry cannot be read (see
- *   `meshSurfaceOf`) or has no `skinIndex` and `skinWeight`.
- */
-export function skinnedSurfaceOf(
-  mesh: Mesh,
-  name: string,
-  subject: string,
-): FXObjectSurface<SkinnedMesh> {
-  const skinned = mesh as Partial<SkinnedMesh>;
-
-  if (
-    skinned.isSkinnedMesh !== true ||
-    skinned.skeleton === undefined ||
-    skinned.skeleton.bones.length === 0
-  ) {
-    throw new Error(`${subject}: mesh "${name}" is no skinned mesh with skeleton bones`);
-  }
-  return {
-    table: surfaceTableOf(mesh.geometry, name, SKINNED, subject),
-    mesh: mesh as SkinnedMesh,
-  };
-}
-
-function surfaceTableOf(
-  geometry: BufferGeometry,
-  name: string,
-  kind: FXSurfaceTableKind,
-  subject: string,
-): FXSurfaceTable {
-  const versions = geometryVersions(geometry, ["position", ...kind.attributes]);
-  const known = kind.tables.get(geometry);
-  if (known?.versions === versions) {
-    return known.table;
-  }
-  const table = buildSurfaceTable(geometry, name, kind, subject);
-  kind.tables.set(geometry, { versions, table });
-  return table;
-}
-
-/**
- * Every triangle of `geometry` (indexed or not), its vertices and normals, and the alias table of
- * their areas - without a `normal` attribute, each triangle's own normal at all three vertices.
- * A skinned table adds each vertex's `skinIndex` and `skinWeight`. The areas are those of the
- * geometry as it is, unposed.
- */
-function buildSurfaceTable(
-  geometry: BufferGeometry,
-  name: string,
-  kind: FXSurfaceTableKind,
-  subject: string,
-): FXSurfaceTable {
+): FXSurfaceTables {
   const fail = (reason: string): never => {
     throw new Error(`${subject}: geometry "${name}" ${reason}`);
   };
-  const position = geometry.getAttribute("position") as FXVertexAttribute | undefined;
+  const triangles = tableOf(geometry, TRIANGLES, [POSITION], () =>
+    buildTriangleTable(geometry, fail),
+  );
+  const names = attributes.map((attribute) => attribute.name);
+  const key = attributes.map(({ name: each, components }) => `${each}:${String(components)}`);
+  const vertices = tableOf(geometry, `vertices ${key.join()}`, [POSITION, ...names], () =>
+    buildVertexTable(geometry, attributes, fail),
+  );
+  return { triangles, vertices };
+}
+
+/** The table `key` of `geometry`, built anew once its index or an attribute of `reads` is not what
+ *  it was built from. */
+function tableOf(
+  geometry: BufferGeometry,
+  key: string,
+  reads: readonly string[],
+  build: () => FXSurfaceTable,
+): FXSurfaceTable {
+  let byKey = tables.get(geometry);
+  if (byKey === undefined) {
+    byKey = new Map();
+    tables.set(geometry, byKey);
+  }
+  const stamp = geometryStamp(geometry, reads);
+  const known = byKey.get(key);
+  if (known?.stamp === stamp) {
+    return known.table;
+  }
+  const table = build();
+  byKey.set(key, { stamp, table });
+  return table;
+}
+
+/** The attribute `name` of `geometry`, `undefined` when it has none (as three's types do not
+ *  say). */
+function attributeOf(geometry: BufferGeometry, name: string): FXVertexAttribute | undefined {
+  return geometry.getAttribute(name);
+}
+
+/**
+ * Every triangle of `geometry` (indexed or not): its vertices, and the alias table of the areas,
+ * those of the geometry as it is, unposed.
+ */
+function buildTriangleTable(
+  geometry: BufferGeometry,
+  fail: (reason: string) => never,
+): FXSurfaceTable {
+  const position = attributeOf(geometry, POSITION);
   if (position === undefined) {
     return fail("has no position attribute to sample");
   }
-  const normal = geometry.getAttribute("normal") as FXVertexAttribute | undefined;
-  const skin = kind.skin ? skinAttributesOf(geometry) : undefined;
-  if (kind.skin && skin === undefined) {
-    return fail("has no skinIndex and skinWeight attributes to pose its surface");
-  }
   const index = geometry.getIndex();
-  const triangles = Math.floor((index === null ? position.count : index.count) / 3);
-  if (triangles === 0) {
+  const count = Math.floor((index === null ? position.count : index.count) / 3);
+  if (count === 0) {
     return fail("has no triangle to sample");
   }
 
-  const stride = kind.stride;
-  const floatAt = (triangle: number, offset: number): number =>
-    (FX_SURFACE_HEADER_TEXELS + triangle * stride + offset) * FX_SURFACE_TEXEL_FLOATS;
-  const texels = FX_SURFACE_HEADER_TEXELS + triangles * stride;
+  const texels = FX_SURFACE_HEADER_TEXELS + count * FX_SURFACE_TEXELS_PER_TRIANGLE;
   const data = new Float32Array(texels * FX_SURFACE_TEXEL_FLOATS);
-  data[0] = triangles;
-  const areas = new Float64Array(triangles);
+  data[0] = count;
+  const areas = new Float64Array(count);
   let totalArea = 0;
-  const vertices = [0, 0, 0];
-
-  for (let triangle = 0; triangle < triangles; triangle += 1) {
+  for (let triangle = 0; triangle < count; triangle += 1) {
+    const corners = floatAt(triangle, FX_SURFACE_CORNERS);
     for (let corner = 0; corner < 3; corner += 1) {
       const vertex = triangle * 3 + corner;
-      vertices[corner] = index === null ? vertex : index.getX(vertex);
-      const at = floatAt(triangle, FX_SURFACE_VERTEX_A + corner);
-      data[at] = position.getX(vertices[corner]);
-      data[at + 1] = position.getY(vertices[corner]);
-      data[at + 2] = position.getZ(vertices[corner]);
+      data[corners + corner] = index === null ? vertex : index.getX(vertex);
     }
-    const a = floatAt(triangle, FX_SURFACE_VERTEX_A);
-    const b = floatAt(triangle, FX_SURFACE_VERTEX_B);
-    const c = floatAt(triangle, FX_SURFACE_VERTEX_C);
-    // The edges from a; their cross product is twice the area along the face normal.
-    const e1x = data[b] - data[a];
-    const e1y = data[b + 1] - data[a + 1];
-    const e1z = data[b + 2] - data[a + 2];
-    const e2x = data[c] - data[a];
-    const e2y = data[c + 1] - data[a + 1];
-    const e2z = data[c + 2] - data[a + 2];
-    const cx = e1y * e2z - e1z * e2y;
-    const cy = e1z * e2x - e1x * e2z;
-    const cz = e1x * e2y - e1y * e2x;
-    const doubleArea = Math.sqrt(cx * cx + cy * cy + cz * cz);
-    areas[triangle] = doubleArea;
-    totalArea += doubleArea;
-
-    for (let corner = 0; corner < 3; corner += 1) {
-      const at = floatAt(triangle, FX_SURFACE_NORMAL_A + corner);
-      if (normal !== undefined) {
-        data[at] = normal.getX(vertices[corner]);
-        data[at + 1] = normal.getY(vertices[corner]);
-        data[at + 2] = normal.getZ(vertices[corner]);
-      } else if (doubleArea > 0) {
-        data[at] = cx / doubleArea;
-        data[at + 1] = cy / doubleArea;
-        data[at + 2] = cz / doubleArea;
-      } else {
-        data[at + 1] = 1;
-      }
-      if (skin !== undefined) {
-        const vertex = vertices[corner];
-        writeVector4(data, floatAt(triangle, FX_SURFACE_SKIN_INDEX_A + corner), skin.index, vertex);
-        writeVector4(
-          data,
-          floatAt(triangle, FX_SURFACE_SKIN_WEIGHT_A + corner),
-          skin.weight,
-          vertex,
-        );
-      }
-    }
+    areas[triangle] = doubleAreaOf(position, data[corners], data[corners + 1], data[corners + 2]);
+    totalArea += areas[triangle];
   }
   if (!(totalArea > 0)) {
     return fail("has no area to sample");
   }
-  writeAliasTable(data, areas, totalArea, floatAt);
+  writeAliasTable(data, areas, totalArea);
   return { data, texels };
 }
 
-function skinAttributesOf(
-  geometry: BufferGeometry,
-): { readonly index: FXVertexAttribute; readonly weight: FXVertexAttribute } | undefined {
-  const index = geometry.getAttribute("skinIndex") as FXVertexAttribute | undefined;
-  const weight = geometry.getAttribute("skinWeight") as FXVertexAttribute | undefined;
-  return index === undefined || weight === undefined ? undefined : { index, weight };
+/** The float a triangle's texel starts at. */
+function floatAt(triangle: number, texel: number): number {
+  return (
+    (FX_SURFACE_HEADER_TEXELS + triangle * FX_SURFACE_TEXELS_PER_TRIANGLE + texel) *
+    FX_SURFACE_TEXEL_FLOATS
+  );
 }
 
-function writeVector4(
-  data: Float32Array,
-  at: number,
-  attribute: FXVertexAttribute,
-  vertex: number,
-): void {
-  data[at] = attribute.getX(vertex);
-  data[at + 1] = attribute.getY(vertex);
-  data[at + 2] = attribute.getZ(vertex);
-  data[at + 3] = attribute.getW(vertex);
+/** Twice the area of the triangle `a`, `b`, `c`: the length of the cross product of two edges. */
+function doubleAreaOf(position: FXVertexAttribute, a: number, b: number, c: number): number {
+  const e1x = position.getX(b) - position.getX(a);
+  const e1y = position.getY(b) - position.getY(a);
+  const e1z = position.getZ(b) - position.getZ(a);
+  const e2x = position.getX(c) - position.getX(a);
+  const e2y = position.getY(c) - position.getY(a);
+  const e2z = position.getZ(c) - position.getZ(a);
+  const x = e1y * e2z - e1z * e2y;
+  const y = e1z * e2x - e1x * e2z;
+  const z = e1x * e2y - e1y * e2x;
+  return Math.sqrt(x * x + y * y + z * z);
 }
+
+/** The `attributes` of every vertex of `geometry`, laid out by `vertexTexels`. */
+function buildVertexTable(
+  geometry: BufferGeometry,
+  attributes: readonly FXAttributeDecl[],
+  fail: (reason: string) => never,
+): FXSurfaceTable {
+  const count = geometry.getAttribute(POSITION).count;
+  const layout = vertexTexels(attributes);
+  const texels = count * layout.length;
+  const data = new Float32Array(texels * FX_SURFACE_TEXEL_FLOATS);
+  const stride = layout.length * FX_SURFACE_TEXEL_FLOATS;
+  for (const [texel, members] of layout.entries()) {
+    for (const { name, components, componentOffset } of members) {
+      const attribute = attributeOf(geometry, name) ?? computedAttributeOf(geometry, name);
+      if (attribute === undefined) {
+        return fail(`has no vertex attribute "${name}", which the effect reads`);
+      }
+      if (attribute.itemSize < components) {
+        return fail(
+          `has the vertex attribute "${name}" with ${String(attribute.itemSize)} components, ` +
+            `and the effect reads ${String(components)}`,
+        );
+      }
+      if (attribute.count < count) {
+        return fail(
+          `has the vertex attribute "${name}" for ${String(attribute.count)} of its ` +
+            `${String(count)} vertices`,
+        );
+      }
+      const first = texel * FX_SURFACE_TEXEL_FLOATS + componentOffset;
+      for (let component = 0; component < components; component += 1) {
+        const read = COMPONENT_READERS[component];
+        for (let vertex = 0; vertex < count; vertex += 1) {
+          data[vertex * stride + first + component] = read(attribute, vertex);
+        }
+      }
+    }
+  }
+  return { data, texels };
+}
+
+/** The normals of a `geometry` without them, as three computes them, the geometry left as it is. */
+function computedAttributeOf(
+  geometry: BufferGeometry,
+  name: string,
+): FXVertexAttribute | undefined {
+  if (name !== NORMAL) {
+    return undefined;
+  }
+  const shaded = new BufferGeometry();
+  shaded.setAttribute(POSITION, geometry.getAttribute(POSITION));
+  shaded.setIndex(geometry.getIndex());
+  shaded.computeVertexNormals();
+  return shaded.getAttribute(NORMAL);
+}
+
+/** How each component of an attribute is read: three converts the values of a normalized one. */
+const COMPONENT_READERS: readonly ((attribute: FXVertexAttribute, vertex: number) => number)[] = [
+  (attribute, vertex): number => attribute.getX(vertex),
+  (attribute, vertex): number => attribute.getY(vertex),
+  (attribute, vertex): number => attribute.getZ(vertex),
+  (attribute, vertex): number => attribute.getW(vertex),
+];
 
 /**
  * Vose's alias method over `areas`: column `t` keeps triangle `t` with its probability and hands
  * the rest of its share to its alias, so a uniform column plus one coin picks a triangle with
  * probability proportional to its area.
  */
-function writeAliasTable(
-  data: Float32Array,
-  areas: Float64Array,
-  totalArea: number,
-  floatAt: (triangle: number, offset: number) => number,
-): void {
+function writeAliasTable(data: Float32Array, areas: Float64Array, totalArea: number): void {
   const count = areas.length;
   // Each column's share, scaled so the mean is 1.
   const shares = new Float64Array(count);
@@ -278,14 +244,15 @@ function writeAliasTable(
       large[largeCount++] = i;
     }
   }
-  // The alias pair rides in the `w` of the column's first two texels.
-  const probabilityAt = (column: number): number => floatAt(column, FX_SURFACE_VERTEX_A) + 3;
-  const aliasAt = (column: number): number => floatAt(column, FX_SURFACE_VERTEX_B) + 3;
+  const writeColumn = (column: number, probability: number, alias: number): void => {
+    const pick = floatAt(column, FX_SURFACE_PICK);
+    data[pick] = probability;
+    data[pick + 1] = alias;
+  };
   while (smallCount > 0 && largeCount > 0) {
     const lacking = small[--smallCount];
     const giving = large[--largeCount];
-    data[probabilityAt(lacking)] = shares[lacking];
-    data[aliasAt(lacking)] = giving;
+    writeColumn(lacking, shares[lacking], giving);
     shares[giving] -= 1 - shares[lacking];
     if (shares[giving] < 1) {
       small[smallCount++] = giving;
@@ -295,11 +262,9 @@ function writeAliasTable(
   }
   // What is left holds a whole column, up to rounding.
   for (let i = 0; i < largeCount; i += 1) {
-    data[probabilityAt(large[i])] = 1;
-    data[aliasAt(large[i])] = large[i];
+    writeColumn(large[i], 1, large[i]);
   }
   for (let i = 0; i < smallCount; i += 1) {
-    data[probabilityAt(small[i])] = 1;
-    data[aliasAt(small[i])] = small[i];
+    writeColumn(small[i], 1, small[i]);
   }
 }

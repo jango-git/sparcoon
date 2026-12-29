@@ -10,25 +10,25 @@ import {
 } from "three";
 import { afterEach, describe, expect, it } from "vitest";
 
-import type { FXBehaviorArtifact } from "../../src/artifact/FXArtifact";
+import type {
+  FXAttributeDecl,
+  FXBehaviorArtifact,
+  FXKernelSurface,
+} from "../../src/artifact/FXArtifact";
 import { FXEmitter } from "../../src/emitter/FXEmitter";
-import { kernelResourcesOf } from "../../src/emitter/FXKernelResources.Internal";
+import {
+  type FXKernelResource,
+  kernelResourcesOf,
+} from "../../src/emitter/FXKernelResources.Internal";
 import { FXObjectPose } from "../../src/emitter/FXObjectPose.Internal";
-import { objectSurfaceOf, skinnedSurfaceOf } from "../../src/emitter/FXSurfaceTable.Internal";
 import {
   FX_OBJECT_ENTRIES,
   FX_OBJECT_FRAME,
   FX_OBJECT_MOTION,
   FX_OBJECT_NORMAL_FRAME,
   FX_OBJECT_PREVIOUS_FRAME,
-  FX_SKINNED_SURFACE_TEXELS_PER_TRIANGLE,
-  FX_SURFACE_HEADER_TEXELS,
-  FX_SURFACE_SKIN_INDEX_A,
-  FX_SURFACE_SKIN_WEIGHT_A,
   FX_SURFACE_TEXEL_FLOATS,
-  FX_SURFACE_TEXELS_PER_TRIANGLE,
-  FX_SURFACE_VERTEX_A,
-  fxObjectInputNames,
+  fxSurfaceInputNames,
 } from "../../src/surfaceTableLayout";
 import { FXWorld } from "../../src/world/FXWorld";
 import { behaviorArtifact, unlitArtifact } from "../helpers/artifacts";
@@ -76,9 +76,27 @@ function rock(): Mesh {
   return mesh;
 }
 
-function texel(data: Float32Array, offset: number): number[] {
-  const at = (FX_SURFACE_HEADER_TEXELS + offset) * FX_SURFACE_TEXEL_FLOATS;
-  return [...data.subarray(at, at + FX_SURFACE_TEXEL_FLOATS)];
+const POSITION: FXAttributeDecl = { name: "position", components: 3 };
+const SKIN: readonly FXAttributeDecl[] = [
+  { name: "skinIndex", components: 4 },
+  { name: "skinWeight", components: 4 },
+];
+
+/** The surface of `mesh` with `pose`. */
+function surface(
+  mesh: Mesh,
+  pose: NonNullable<FXKernelSurface["pose"]>,
+  attributes: readonly FXAttributeDecl[] = [POSITION],
+): Extract<FXKernelResource, { kind: "surface" }> {
+  const resource = kernelResourcesOf(
+    { surfaces: { s: { mesh: "body", pose, attributes } } },
+    { geometries: {}, meshes: { body: mesh }, volumes: {} },
+    "test",
+  )["s"];
+  if (resource.kind !== "surface") {
+    throw new Error("no surface");
+  }
+  return resource;
 }
 
 /** The `count` columns of entry `first` on, as a flat array of their `size` leading floats. */
@@ -89,21 +107,22 @@ function columns(entries: Float32Array, first: number, count: number, size: numb
   }).flat();
 }
 
-/** A behavior sampling the surface `name` through binding `s` from `field`, recording the
- *  bindings its spawn reads. */
+/** A behavior sampling the surface of the mesh `mesh` through binding `s`, recording the bindings its
+ *  spawn reads. */
 function sampling(
-  field: "objectSurfaces" | "skinnedSurfaces",
-  name: string,
+  pose: NonNullable<FXKernelSurface["pose"]>,
+  mesh: string,
   seen: Record<string, unknown>[],
+  moving = false,
 ): FXBehaviorArtifact {
   const base = behaviorArtifact();
-  const names = fxObjectInputNames("s");
+  const names = fxSurfaceInputNames("s");
   return {
     ...base,
-    [field]: { s: name },
+    surfaces: { s: { mesh, pose, moving, attributes: [POSITION] } },
     spawn(slots, start, count, seed, bindings, emitter, inherited, quality): void {
       seen.push({
-        table: bindings["s"]?.value,
+        triangles: bindings["s"]?.value,
         bones: bindings[names.bones]?.value,
         entries: Float32Array.from(bindings[names.entries]?.value as Float32Array),
       });
@@ -130,39 +149,37 @@ function directions(entries: Float32Array): number[] {
   return directionsOf(columns(entries, FX_OBJECT_NORMAL_FRAME, 3, 3));
 }
 
-describe("object surface tables", () => {
-  it("writes a skinned mesh's bone indices and weights after its vertices and normals", () => {
-    const { table } = skinnedSurfaceOf(arm(), "arm", "test");
-    expect(table.texels).toBe(FX_SURFACE_HEADER_TEXELS + FX_SKINNED_SURFACE_TEXELS_PER_TRIANGLE);
-    expect(texel(table.data, FX_SURFACE_VERTEX_A + 1).slice(0, 3)).toEqual([1, 0, 0]);
-    expect(texel(table.data, FX_SURFACE_SKIN_INDEX_A + 1)).toEqual([1, 0, 0, 0]);
-    expect(texel(table.data, FX_SURFACE_SKIN_WEIGHT_A + 2)).toEqual([0.5, 0.5, 0, 0]);
+describe("surfaces on objects of the scene", () => {
+  it("reads a skinned mesh's bone indices and weights as any attribute, with the mesh that poses them", () => {
+    const mesh = arm();
+    const { vertices, object } = surface(mesh, "skinned", SKIN);
+    expect(object).toEqual({ mesh, moving: false });
+    expect(vertices.texels).toBe(3 * 2);
+    expect([...vertices.data.subarray(8, 12)]).toEqual([1, 0, 0, 0]);
+    expect([...vertices.data.subarray(20, 24)]).toEqual([0.5, 0.5, 0, 0]);
   });
 
-  it("reads a mesh's table as a shape's, unplaced", () => {
-    const { table } = objectSurfaceOf(rock(), "rock", "test");
-    expect(table.texels).toBe(FX_SURFACE_HEADER_TEXELS + FX_SURFACE_TEXELS_PER_TRIANGLE);
-    expect(texel(table.data, FX_SURFACE_VERTEX_A + 1).slice(0, 3)).toEqual([1, 0, 0]);
+  it("reads a mesh's vertices as a shape's, unplaced", () => {
+    const { vertices } = surface(rock(), "object");
+    expect([...vertices.data.subarray(4, 7)]).toEqual([1, 0, 0]);
   });
 
   it("requires the mesh, and a skinned one's skeleton and skin attributes", () => {
     expect(() =>
       kernelResourcesOf(
-        { objectSurfaces: { s: "missing" } },
+        { surfaces: { s: { mesh: "missing", pose: "object", attributes: [POSITION] } } },
         { geometries: {}, meshes: {}, volumes: {} },
         "test",
       ),
     ).toThrow(/no mesh "missing"/);
-    expect(() => skinnedSurfaceOf(rock(), "r", "test")).toThrow(/no skinned mesh/);
-    expect(() => objectSurfaceOf(arm(), "a", "test")).toThrow(/is a skinned mesh/);
-    expect(() => skinnedSurfaceOf(new SkinnedMesh(triangle(true)), "u", "test")).toThrow(
-      /no skinned mesh/,
-    );
-    expect(() => skinnedSurfaceOf(arm(false), "a", "test")).toThrow(/skinIndex/);
+    expect(() => surface(rock(), "skinned")).toThrow(/no skinned mesh/);
+    expect(() => surface(arm(), "object")).toThrow(/is a skinned mesh/);
+    expect(() => surface(new SkinnedMesh(triangle(true)), "skinned")).toThrow(/no skinned mesh/);
+    expect(() => surface(arm(false), "skinned", SKIN)).toThrow(/skinIndex/);
   });
 });
 
-describe("FXEmitter object surfaces", () => {
+describe("FXEmitter surfaces on objects of the scene", () => {
   const worlds: FXWorld[] = [];
   const world = (): FXWorld => {
     const made = new FXWorld();
@@ -179,7 +196,7 @@ describe("FXEmitter object surfaces", () => {
     const seen: Record<string, unknown>[] = [];
     const mesh = rock();
     const emitter = FXEmitter.fromArtifacts(
-      sampling("objectSurfaces", "rock", seen),
+      sampling("object", "rock", seen),
       { particles: unlitArtifact(), meshes: { rock: mesh } },
       world(),
     );
@@ -197,7 +214,7 @@ describe("FXEmitter object surfaces", () => {
     const mesh = arm();
     const scene = world();
     const emitter = FXEmitter.fromArtifacts(
-      sampling("skinnedSurfaces", "arm", seen),
+      sampling("skinned", "arm", seen),
       { particles: unlitArtifact(), meshes: { arm: mesh } },
       scene,
     );
@@ -212,11 +229,11 @@ describe("FXEmitter object surfaces", () => {
     landBirths(emitter);
 
     const [first, posed] = seen as {
-      table: Float32Array;
+      triangles: Float32Array;
       bones: Float32Array;
       entries: Float32Array;
     }[];
-    expect(first.table[0]).toBe(1);
+    expect(first.triangles[0]).toBe(1);
     expect([...unposed]).toEqual([...IDENTITY, ...IDENTITY]);
     expect(posed.bones).not.toBe(mesh.skeleton.boneMatrices);
     expect([...posed.bones]).toEqual([...mesh.skeleton.boneMatrices.subarray(0, 32)]);
@@ -227,11 +244,11 @@ describe("FXEmitter object surfaces", () => {
     const seen: Record<string, unknown>[] = [];
     const mesh = arm();
     const emitter = FXEmitter.fromArtifacts(
-      sampling("skinnedSurfaces", "arm", seen),
+      sampling("skinned", "arm", seen),
       { particles: unlitArtifact(), meshes: { arm: mesh } },
       world(),
     );
-    emitter.applyValues({ bindings: { [fxObjectInputNames("s").bones]: 7 } });
+    emitter.applyValues({ bindings: { [fxSurfaceInputNames("s").bones]: 7 } });
     emitter.burst(1);
     landBirths(emitter);
     expect(seen[0]["bones"]).toBeInstanceOf(Float32Array);
@@ -243,7 +260,7 @@ describe("FXEmitter object surfaces", () => {
     const seen: Record<string, unknown>[] = [];
     const build = (): FXEmitter =>
       FXEmitter.fromArtifacts(
-        sampling("objectSurfaces", "rock", seen),
+        sampling("object", "rock", seen),
         { particles: unlitArtifact(), meshes: { rock: mesh } },
         scene,
       );
@@ -263,7 +280,7 @@ describe("FXEmitter object surfaces", () => {
     const mesh = rock();
     const scene = world();
     const emitter = FXEmitter.fromArtifacts(
-      { ...sampling("objectSurfaces", "rock", []), movingSurfaces: ["s"] },
+      sampling("object", "rock", [], true),
       { particles: unlitArtifact(), meshes: { rock: mesh } },
       scene,
     );
@@ -281,7 +298,7 @@ describe("FXEmitter object surfaces", () => {
     const mesh = rock();
     const scene = world();
     FXEmitter.fromArtifacts(
-      { ...sampling("objectSurfaces", "rock", []), movingSurfaces: ["s"] },
+      sampling("object", "rock", [], true),
       { particles: unlitArtifact(), meshes: { rock: mesh } },
       scene,
     );

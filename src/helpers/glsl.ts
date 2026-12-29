@@ -128,12 +128,6 @@ export const FX_GLSL_SCENE_DEPTH_SURFACE =
 export const FX_GLSL_SCENE_DEPTH_CONTACT =
   "vec4 fxSceneDepthContact(vec3 position, float thickness) {\n  vec4 none = vec4(0.0, 1.0, 0.0, 1000000.0);\n  if (u_fxSceneDepthFrame.z == 0.0) {\n    return none;\n  }\n  vec4 clip = u_fxViewProjection * vec4(position, 1.0);\n  if (clip.w <= 0.0 || any(greaterThan(abs(clip.xy), vec2(clip.w)))) {\n    return none;\n  }\n  vec2 uv = clip.xy / clip.w * 0.5 + 0.5;\n  float depth = fxSceneDepthAt(uv);\n  if (depth >= 1.0) {\n    return none;\n  }\n  vec3 center = fxSceneDepthUnproject(vec3(uv, depth));\n  vec4 surface = fxSceneDepthNormal(uv, center);\n  if (surface.w == 0.0) {\n    return none;\n  }\n  float distance = dot(position - center, surface.xyz);\n  return distance < -thickness ? none : vec4(surface.xyz, distance);\n}";
 
-export const FX_GLSL_SCENE_DEPTH_PICK =
-  "vec4 fxSceneDepthPick(vec3 seed, float salt, float tries) {\n  vec4 none = vec4(0.5, 0.5, 1.0, 1.0);\n  if (u_fxSceneDepthFrame.z == 0.0) {\n    return none;\n  }\n  for (float index = 0.0; index < tries; index += 1.0) {\n    float trySalt = salt + index / 8.0;\n    vec2 uv = fxSeedHash2(seed, trySalt);\n    float depth = fxSceneDepthAt(uv);\n    if (depth < 1.0) {\n      return vec4(uv, depth, 0.0);\n    }\n  }\n  return none;\n}";
-
-export const FX_GLSL_SCENE_DEPTH_PICK_FILTERED =
-  "vec4 fxSceneDepthPickFiltered(vec3 seed, float salt, vec3 direction, float minCosine, float referenceArea, float tries) {\n  vec4 none = vec4(0.5, 0.5, 1.0, 1.0);\n  if (u_fxSceneDepthFrame.z == 0.0) {\n    return none;\n  }\n  for (float index = 0.0; index < tries; index += 1.0) {\n    float trySalt = salt + index / 8.0;\n    vec3 draws = fxSeedHash3(seed, trySalt);\n    float depth = fxSceneDepthAt(draws.xy);\n    if (depth >= 1.0) {\n      continue;\n    }\n    vec4 surface = fxSceneDepthNormal(draws.xy, fxSceneDepthUnproject(vec3(draws.xy, depth)));\n    if (surface.w == 0.0 || dot(surface.xyz, direction) < minCosine || draws.z * referenceArea > surface.w) {\n      continue;\n    }\n    return vec4(draws.xy, depth, 0.0);\n  }\n  return none;\n}";
-
 export const FX_GLSL_SCENE_DEPTH_REFERENCE_AREA =
   "float fxSceneDepthReferenceArea(float distance) {\n  vec3 near = fxSceneDepthUnproject(vec3(0.5, 0.5, 0.0));\n  vec3 forward = normalize(fxSceneDepthUnproject(vec3(0.5)) - near);\n  vec4 clip = u_fxViewProjection * vec4(near + forward * distance, 1.0);\n  vec3 view = clip.xyz / clip.w * 0.5 + 0.5;\n  vec2 texel = u_fxSceneDepthFrame.xy;\n  vec3 center = fxSceneDepthUnproject(view);\n  vec3 right = fxSceneDepthUnproject(view + vec3(texel.x, 0.0, 0.0)) - center;\n  vec3 up = fxSceneDepthUnproject(view + vec3(0.0, texel.y, 0.0)) - center;\n  return length(cross(right, up));\n}";
 
@@ -206,8 +200,6 @@ export type FXGLSLHelperName =
   | "FX_GLSL_MESH_FETCH"
   | "FX_GLSL_SCENE_DEPTH_SURFACE"
   | "FX_GLSL_SCENE_DEPTH_CONTACT"
-  | "FX_GLSL_SCENE_DEPTH_PICK"
-  | "FX_GLSL_SCENE_DEPTH_PICK_FILTERED"
   | "FX_GLSL_SCENE_DEPTH_REFERENCE_AREA"
   | "FX_GLSL_BLEND_NORMAL"
   | "FX_GLSL_SPHERICAL_CLIP"
@@ -291,8 +283,6 @@ export const FX_GLSL_HELPER_REQUIRES: Readonly<
     FX_GLSL_MESH_FETCH: [],
     FX_GLSL_SCENE_DEPTH_SURFACE: [],
     FX_GLSL_SCENE_DEPTH_CONTACT: ["FX_GLSL_SCENE_DEPTH_SURFACE"],
-    FX_GLSL_SCENE_DEPTH_PICK: ["FX_GLSL_STANDARD_SEED_HASH", "FX_GLSL_SCENE_DEPTH_SURFACE"],
-    FX_GLSL_SCENE_DEPTH_PICK_FILTERED: ["FX_GLSL_STANDARD_SEED_HASH", "FX_GLSL_SCENE_DEPTH_SURFACE"],
     FX_GLSL_SCENE_DEPTH_REFERENCE_AREA: ["FX_GLSL_SCENE_DEPTH_SURFACE"],
     FX_GLSL_BLEND_NORMAL: [],
     FX_GLSL_SPHERICAL_CLIP: [],

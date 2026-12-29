@@ -92,6 +92,12 @@ describe("FXEffect mesh construction", () => {
     expect(geometryDisposed).toBe(0);
   });
 
+  it("requires every external texture, naming the mesh", () => {
+    expect(() => meshEffect({ externalSlots: ["flame"] })).toThrow(
+      /mesh "mesh0": no texture "flame"/,
+    );
+  });
+
   it("refuses a custom geometry without positions, naming it", () => {
     const render = unlitArtifact({ geometry: { type: "custom", external: "rock" } });
     expect(() =>

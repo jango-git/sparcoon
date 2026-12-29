@@ -65,9 +65,8 @@ function buildOctagonGeometry(): BufferGeometry {
  * The geometry an artifact's {@link FXGeometrySource} draws, as a lease its user releases: a
  * built-in primitive is built fresh. A `"custom"` slot is looked up by name in `customGeometries`
  * (app-supplied, e.g. from the exported module's `assets` or the editor's own live content
- * library), falling back to the `"plane"` primitive when the name is unbound, the same graceful
- * degradation an unbound external texture slot gets. `"variants"` are built by the source's own
- * `acquire` from the geometries it names.
+ * library), falling back to the `"plane"` primitive when the name is unbound. `"variants"` are built
+ * by the source's own `acquire` from the geometries it names.
  */
 export function acquireGeometrySource(
   source: FXGeometrySource | undefined,
